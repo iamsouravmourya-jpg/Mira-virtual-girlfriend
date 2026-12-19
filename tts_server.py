@@ -1,0 +1,84 @@
+"""Lightweight local FastAPI TTS sidecar using edge-tts (hi-IN-SwaraNeural)."""
+
+from __future__ import annotations
+
+import io
+import re
+from typing import Optional
+
+import edge_tts
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel
+
+VOICE = "hi-IN-SwaraNeural"
+DEFAULT_RATE = "-4%"
+DEFAULT_PITCH = "+3Hz"
+
+app = FastAPI(title="Mira Edge-TTS Sidecar")
+
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+_MD_RE = re.compile(r"[`*_~>#]+")
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F300-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U0000FE00-\U0000FE0F"
+    "\U0000200D"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def clean_speech_text(text: str) -> str:
+    """Strip markdown, code blocks, URLs, and emojis before TTS synthesis."""
+    cleaned = _CODE_BLOCK_RE.sub(" ", text)
+    cleaned = _URL_RE.sub(" ", cleaned)
+    cleaned = _EMOJI_RE.sub(" ", cleaned)
+    cleaned = _MD_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    return cleaned
+
+
+class SpeakRequest(BaseModel):
+    text: str
+    rate: Optional[str] = None
+    pitch: Optional[str] = None
+
+
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok", "voice": VOICE}
+
+
+@app.post("/api/speak")
+async def speak(req: SpeakRequest) -> Response:
+    cleaned = clean_speech_text(req.text)
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Text is empty after speech cleanup.")
+
+    rate = (req.rate or DEFAULT_RATE).strip() or DEFAULT_RATE
+    pitch = (req.pitch or DEFAULT_PITCH).strip() or DEFAULT_PITCH
+
+    buf = io.BytesIO()
+    try:
+        comm = edge_tts.Communicate(text=cleaned, voice=VOICE, rate=rate, pitch=pitch)
+        async for chunk in comm.stream():
+            if chunk.get("type") == "audio":
+                data = chunk.get("data")
+                if isinstance(data, (bytes, bytearray)):
+                    buf.write(data)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"edge-tts synthesis failed: {exc}") from exc
+
+    audio = buf.getvalue()
+    if not audio:
+        raise HTTPException(status_code=502, detail="edge-tts returned empty audio.")
+
+    return Response(content=audio, media_type="audio/mpeg")
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8765, log_level="warning")

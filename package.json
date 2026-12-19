@@ -1,0 +1,39 @@
+{
+  "name": "mira-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mira Windows voice desktop companion with VRM avatar, SQLite FTS5 memory, and code-gated tool safety.",
+  "main": "dist/main/index.js",
+  "scripts": {
+    "postinstall": "electron-rebuild -f -w better-sqlite3",
+    "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json",
+    "dev": "concurrently -k \"vite\" \"npm:dev:main\"",
+    "dev:main": "tsc -p tsconfig.node.json && wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .",
+    "build": "tsc -p tsconfig.node.json && vite build",
+    "start": "electron ."
+  },
+  "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6",
+    "@pixiv/three-vrm": "^3.3.3",
+    "better-sqlite3": "^11.8.1",
+    "dotenv": "^16.4.7",
+    "msedge-tts": "^2.0.4",
+    "playwright-core": "^1.50.1",
+    "three": "^0.172.0",
+    "uiohook-napi": "^1.5.4",
+    "zod": "^3.24.2",
+    "zod-to-json-schema": "^3.24.1"
+  },
+  "devDependencies": {
+    "@electron/rebuild": "^3.7.1",
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.13.4",
+    "@types/three": "^0.172.0",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^34.2.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "wait-on": "^8.0.2"
+  }
+}
