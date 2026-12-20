@@ -126,26 +126,47 @@ def main() -> int:
             print("[mira] Building Mira...")
             subprocess.run([npm, "run", "build"], cwd=ROOT, check=True)
 
-        print("[mira] Launching Mira server...")
-        print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
-        proc = subprocess.Popen([npm, "start"], cwd=ROOT)
+        print("[mira] Starting Mira server on http://localhost:3000...")
+        server_proc = subprocess.Popen([npm, "run", "start"], cwd=ROOT)
 
-    try:
-        return proc.wait()
-    except KeyboardInterrupt:
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-        return 0
-    finally:
-        if tts_proc and tts_proc.poll() is None:
-            tts_proc.terminate()
+        for _ in range(30):
             try:
-                tts_proc.wait(timeout=3)
+                with urllib.request.urlopen("http://127.0.0.1:3000/api/health", timeout=0.5) as resp:
+                    if resp.status == 200:
+                        break
+            except Exception:
+                time.sleep(0.2)
+        else:
+            print("[mira] Warning: server did not become ready in time.")
+
+        print("[mira] Launching Mira in Electron...")
+        print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
+        env = os.environ.copy()
+        env["VITE_DEV_SERVER_URL"] = "http://127.0.0.1:3000"
+        proc = subprocess.Popen([npm, "run", "electron:main"], cwd=ROOT, env=env)
+
+        try:
+            return proc.wait()
+        except KeyboardInterrupt:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
-                tts_proc.kill()
+                proc.kill()
+            return 0
+        finally:
+            if server_proc and server_proc.poll() is None:
+                server_proc.terminate()
+                try:
+                    server_proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    server_proc.kill()
+            if tts_proc and tts_proc.poll() is None:
+                tts_proc.terminate()
+                try:
+                    tts_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    tts_proc.kill()
 
 
 if __name__ == "__main__":
