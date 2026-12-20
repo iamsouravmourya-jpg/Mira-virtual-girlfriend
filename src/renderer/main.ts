@@ -55,6 +55,8 @@ const chatLog = $('chat-log');
 const actionLog = $('action-log');
 const statePill = $('state-pill');
 const wakeBtn = $('wake-btn');
+const minBtn = $('min-btn');
+const maxBtn = $('max-btn');
 const clockEl = $('clock');
 const stopBtn = $<HTMLButtonElement>('stop-btn');
 const stageWrap = $('stage-wrap');
@@ -294,6 +296,14 @@ wakeBtn.onclick = (): void => {
   wakeBtn.classList.toggle('active', wakeEnabled);
   wakeBtn.textContent = wakeEnabled ? 'Wake Word On' : 'Wake Word Off';
   appendLog(wakeEnabled ? 'Wake word "Mira" enabled' : 'Wake word disabled');
+};
+
+minBtn.onclick = (): void => {
+  window.mira.send('ui:minimize', {});
+};
+
+maxBtn.onclick = (): void => {
+  window.mira.send('ui:maximize', {});
 };
 
 document.querySelectorAll<HTMLButtonElement>('.starter-btn').forEach((btn) => {
