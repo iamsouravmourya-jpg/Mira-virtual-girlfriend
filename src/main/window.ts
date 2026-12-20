@@ -28,8 +28,8 @@ export class OverlayWindow {
 
   constructor() {
     const wa = screen.getPrimaryDisplay().workArea;
-    const w = Math.min(1260, wa.width - 40);
-    const h = Math.min(780, wa.height - 40);
+    const w = Math.min(1400, wa.width - 40);
+    const h = Math.min(900, wa.height - 40);
     this.win = new BrowserWindow({
       width: w,
       height: h,
