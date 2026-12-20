@@ -3,10 +3,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
 import type { AssistantState, Mood } from '../shared/ipc';
 
-export type SceneName = 'terrace' | 'garden' | 'room';
+export type SceneName = 'terrace' | 'garden' | 'room' | 'desk';
 type SpriteKey = 'base' | 'talk' | 'blink' | 'happy' | 'shy' | 'step';
 
-const SCENE_URLS: Record<SceneName, string> = {
+const SCENE_URLS: Record<Exclude<SceneName, 'desk'>, string> = {
   terrace: './scene_terrace.jpg',
   garden: './scene_garden.jpg',
   room: './scene_room.jpg',
@@ -113,13 +113,14 @@ interface ScenicRig {
   root: HTMLDivElement;
   bgImg: HTMLImageElement;
   bgFade: HTMLImageElement;
+  vignette: HTMLDivElement;
   fxCanvas: HTMLCanvasElement;
   fxCtx: CanvasRenderingContext2D | null;
   ripple: HTMLDivElement;
   actor: HTMLDivElement;
   shadow: HTMLDivElement;
   spriteBox: HTMLDivElement;
-  frames: Record<SpriteKey, HTMLImageElement>;
+  frames: Partial<Record<SpriteKey, HTMLImageElement>>;
   objectUrls: string[];
   particles: Particle[];
   posX: number; // normalized 0.18..0.82 across floor width
@@ -130,7 +131,22 @@ interface ScenicRig {
   nextStroll: number;
   shyUntil: number;
   spriteAlpha: Record<SpriteKey, number>;
+  spritesLoaded: boolean;
   ready: boolean;
+}
+
+interface HudAnchors {
+  aw: number;
+  ah: number;
+  faceX: number;
+  eyeY: number;
+  haloY: number;
+  leftHandX: number;
+  leftHandY: number;
+  rightHandX: number;
+  rightHandY: number;
+  consoleX: number;
+  consoleY: number;
 }
 
 export class AvatarStage {
@@ -186,17 +202,18 @@ export class AvatarStage {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x000000, 0);
-    // ACES tone-mapping + calibrated exposure so VRM skin/hair look natural (not blown out white).
+    // sRGB output + soft MToon lighting + ACES tone-mapping keep VRM skin/face natural (never blown-out white).
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.78;
     this.camera.position.set(0, 1.2, 2.3);
     this.camera.lookAt(0, 1.2, 0);
 
-    const key = new THREE.DirectionalLight(0xffffff, 1.05);
+    const key = new THREE.DirectionalLight(0xfff5eb, 0.62);
     key.position.set(1, 1.2, 1.5);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.26);
     rim.position.set(-1.4, 1.1, -1.2);
-    this.scene.add(key, rim, new THREE.AmbientLight(0xffffff, 0.42));
+    this.scene.add(key, rim, new THREE.AmbientLight(0xe2e8f0, 0.26));
 
     window.addEventListener(
       'pointermove',
@@ -277,16 +294,32 @@ export class AvatarStage {
   setScene(name: SceneName): void {
     if (this.currentScene === name) return;
     this.currentScene = name;
+    document.body.dataset.bg = name === 'desk' ? 'desk' : 'scene';
     this.onSceneChange?.(name);
     const s = this.scenic;
     if (!s) return;
 
-    s.bgFade.src = SCENE_URLS[name];
+    if (name === 'desk') {
+      s.bgImg.hidden = true;
+      s.bgFade.hidden = true;
+      s.vignette.hidden = true;
+      s.bgFade.style.opacity = '0';
+      this.initParticles(s, name);
+      return;
+    }
+
+    const url = SCENE_URLS[name];
+    s.bgImg.hidden = false;
+    s.bgFade.hidden = false;
+    s.vignette.hidden = false;
+    s.bgFade.src = url;
     s.bgFade.style.opacity = '0';
     window.requestAnimationFrame(() => {
       s.bgFade.style.opacity = '1';
       window.setTimeout(() => {
-        s.bgImg.src = SCENE_URLS[name];
+        if (this.currentScene === name) {
+          s.bgImg.src = url;
+        }
         s.bgFade.style.opacity = '0';
       }, 650);
     });
@@ -334,7 +367,7 @@ export class AvatarStage {
       await this.loadVrm(url);
       return 'vrm';
     } catch {
-      await this.ensureScenicAvatar();
+      await this.ensureScenicAvatar(true);
       return 'scenic';
     }
   }
@@ -365,10 +398,14 @@ export class AvatarStage {
       this.scene.remove(this.vrm.scene);
       VRMUtils.deepDispose(this.vrm.scene);
     }
+    // Keep the scenic backdrop, particles, and holographic HUD stage mounted behind the 3D VRM avatar.
+    await this.ensureScenicAvatar(false);
     if (this.scenic) {
       this.scenic.actor.hidden = true;
       this.scenic.shadow.hidden = true;
+      this.scenic.ripple.hidden = true;
     }
+    document.body.dataset.bg = this.currentScene === 'desk' ? 'desk' : 'scene';
     this.canvas.style.opacity = '1';
 
     VRMUtils.removeUnnecessaryVertices(gltf.scene);
@@ -423,27 +460,65 @@ export class AvatarStage {
     this.resize();
   }
 
-  private async ensureScenicAvatar(): Promise<void> {
-    if (this.scenic) return;
+  private async ensureScenicAvatar(loadSprites = true): Promise<void> {
+    const decodeSprites = async (rig: ScenicRig): Promise<void> => {
+      if (rig.spritesLoaded) return;
+      const keys: SpriteKey[] = ['base', 'talk', 'blink', 'happy', 'shy', 'step'];
+      await Promise.all(
+        keys.map(async (k, idx) => {
+          const cleanUrl = await chromaKeyToObjectUrl(SPRITE_URLS[k]);
+          if (cleanUrl.startsWith('blob:')) rig.objectUrls.push(cleanUrl);
+          const img = document.createElement('img');
+          img.src = cleanUrl;
+          img.alt = k === 'base' ? 'Ammu' : '';
+          img.className = 'mira-sprite';
+          img.style.zIndex = String(idx + 1);
+          img.style.opacity = k === 'base' ? '1' : '0';
+          img.draggable = false;
+          rig.spriteBox.appendChild(img);
+          rig.frames[k] = img;
+        }),
+      );
+      rig.spritesLoaded = true;
+    };
+
+    if (this.scenic) {
+      if (loadSprites) {
+        await decodeSprites(this.scenic);
+        this.scenic.actor.hidden = false;
+        this.scenic.shadow.hidden = false;
+        this.scenic.ripple.hidden = false;
+        this.canvas.style.opacity = '0';
+      }
+      return;
+    }
+
     const host = this.canvas.parentElement;
     if (!host) return;
 
     const root = document.createElement('div');
     root.className = 'scenic-stage';
 
+    const bgScene = this.currentScene === 'desk' ? 'terrace' : this.currentScene;
+    const isDesk = this.currentScene === 'desk';
+    document.body.dataset.bg = isDesk ? 'desk' : 'scene';
+
     const bgImg = document.createElement('img');
-    bgImg.src = SCENE_URLS[this.currentScene];
+    bgImg.src = SCENE_URLS[bgScene];
     bgImg.alt = 'Scenic background';
     bgImg.className = 'scenic-bg';
     bgImg.draggable = false;
+    bgImg.hidden = isDesk;
 
     const bgFade = document.createElement('img');
     bgFade.alt = '';
     bgFade.className = 'scenic-bg scenic-bg-fade';
     bgFade.draggable = false;
+    bgFade.hidden = isDesk;
 
     const vignette = document.createElement('div');
     vignette.className = 'scenic-vignette';
+    vignette.hidden = isDesk;
 
     const fxCanvas = document.createElement('canvas');
     fxCanvas.className = 'scenic-fx';
@@ -461,33 +536,21 @@ export class AvatarStage {
     spriteBox.className = 'mira-sprite-box';
 
     actor.appendChild(spriteBox);
+    if (!loadSprites) {
+      actor.hidden = true;
+      shadow.hidden = true;
+      ripple.hidden = true;
+    }
     // Mount the scenic background immediately so the window is never transparent while sprites decode.
     root.append(bgImg, bgFade, vignette, ripple, shadow, actor, fxCanvas);
     host.prepend(root);
-    this.canvas.style.opacity = '0';
+    if (loadSprites) {
+      this.canvas.style.opacity = '0';
+    }
 
-    const keys: SpriteKey[] = ['base', 'talk', 'blink', 'happy', 'shy', 'step'];
-    const objectUrls: string[] = [];
-    const frames = {} as Record<SpriteKey, HTMLImageElement>;
-
-    await Promise.all(
-      keys.map(async (k, idx) => {
-        const cleanUrl = await chromaKeyToObjectUrl(SPRITE_URLS[k]);
-        if (cleanUrl.startsWith('blob:')) objectUrls.push(cleanUrl);
-        const img = document.createElement('img');
-        img.src = cleanUrl;
-        img.alt = k === 'base' ? 'Ammu' : '';
-        img.className = 'mira-sprite';
-        img.style.zIndex = String(idx + 1);
-        img.style.opacity = k === 'base' ? '1' : '0';
-        img.draggable = false;
-        spriteBox.appendChild(img);
-        frames[k] = img;
-      }),
-    );
-
-    // Click anywhere on the scenic floor to make Mira walk there smoothly!
+    // Click anywhere on the scenic floor to make Ammu walk there smoothly!
     root.addEventListener('click', (e) => {
+      if (this.vrm) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest('button, input, form, .stage-toolbar')) return;
       const rect = root.getBoundingClientRect();
@@ -500,14 +563,15 @@ export class AvatarStage {
       root,
       bgImg,
       bgFade,
+      vignette,
       fxCanvas,
       fxCtx: fxCanvas.getContext('2d'),
       ripple,
       actor,
       shadow,
       spriteBox,
-      frames,
-      objectUrls,
+      frames: {},
+      objectUrls: [],
       particles: [],
       posX: 0.5,
       targetX: 0.5,
@@ -517,8 +581,13 @@ export class AvatarStage {
       nextStroll: this.clock.elapsedTime + 9.5,
       shyUntil: 0,
       spriteAlpha: { base: 1, talk: 0, blink: 0, happy: 0, shy: 0, step: 0 },
+      spritesLoaded: false,
       ready: true,
     };
+
+    if (loadSprites) {
+      await decodeSprites(rig);
+    }
 
     this.initParticles(rig, this.currentScene);
     this.resizeFx(rig);
@@ -540,6 +609,10 @@ export class AvatarStage {
   }
 
   private initParticles(rig: ScenicRig, scene: SceneName): void {
+    if (scene === 'desk') {
+      rig.particles = [];
+      return;
+    }
     const count = scene === 'garden' ? 28 : scene === 'terrace' ? 22 : 14;
     rig.particles = Array.from({ length: count }, () => ({
       x: Math.random(),
@@ -667,6 +740,16 @@ export class AvatarStage {
     if (this.vrm) {
       this.animateVrm(this.vrm, t, dt, blink);
       this.renderer.render(this.scene, this.camera);
+      if (this.scenic) {
+        if (this.currentScene !== 'desk') {
+          const bgShiftX = -this.cur.lookX * 26;
+          const bgShiftY = -this.cur.lookY * 14;
+          this.scenic.bgImg.style.transform = `translate3d(${bgShiftX.toFixed(1)}px, ${bgShiftY.toFixed(1)}px, 0) scale(1.06)`;
+          this.scenic.bgFade.style.transform = this.scenic.bgImg.style.transform;
+        }
+        this.drawParticles(this.scenic, dt, t);
+        this.drawHudOverlay(this.scenic, dt, t, this.getVrmHudAnchors(this.vrm, this.scenic));
+      }
     } else if (this.scenic) {
       this.animateScenic(this.scenic, t, dt, blink);
     }
@@ -736,9 +819,11 @@ export class AvatarStage {
 
     const fastFade = expSmooth(dt, primary === 'talk' || primary === 'blink' ? 28 : 11);
     (['base', 'talk', 'blink', 'happy', 'shy', 'step'] as const).forEach((k) => {
+      const img = s.frames[k];
+      if (!img) return;
       const target = k === primary ? 1 : k === 'base' && primary !== 'step' && primary !== 'shy' && primary !== 'happy' ? 0.95 : 0;
       s.spriteAlpha[k] = lerp(s.spriteAlpha[k], target, fastFade);
-      s.frames[k].style.opacity = (s.spriteAlpha[k] > 0.02 ? s.spriteAlpha[k] : 0).toFixed(3);
+      img.style.opacity = (s.spriteAlpha[k] > 0.02 ? s.spriteAlpha[k] : 0).toFixed(3);
     });
 
     this.drawParticles(s, dt, t);
@@ -798,7 +883,54 @@ export class AvatarStage {
     }
   }
 
-  private drawHudOverlay(s: ScenicRig, dt: number, t: number): void {
+  private getVrmHudAnchors(vrm: VRM, s: ScenicRig): HudAnchors {
+    const w = Math.max(1, s.root.clientWidth);
+    const h = Math.max(1, s.root.clientHeight);
+    const projectBone = (
+      boneName: 'head' | 'leftEye' | 'rightEye' | 'chest' | 'spine' | 'leftHand' | 'leftLowerArm' | 'rightHand' | 'rightLowerArm',
+    ): { x: number; y: number } | null => {
+      const node = vrm.humanoid.getNormalizedBoneNode(boneName);
+      if (!node) return null;
+      const pos = new THREE.Vector3();
+      node.getWorldPosition(pos);
+      pos.project(this.camera);
+      const x = ((pos.x + 1) * 0.5) * w;
+      const y = ((1 - pos.y) * 0.5) * h;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+      return { x, y };
+    };
+
+    const head = projectBone('head');
+    const lEye = projectBone('leftEye');
+    const rEye = projectBone('rightEye');
+    const chest = projectBone('chest') ?? projectBone('spine');
+    const lHand = projectBone('leftHand') ?? projectBone('leftLowerArm');
+    const rHand = projectBone('rightHand') ?? projectBone('rightLowerArm');
+
+    const aw = clamp(h * 0.62, 240, 480);
+    const ah = clamp(h * 0.82, 340, 690);
+    const faceX = lEye && rEye ? (lEye.x + rEye.x) * 0.5 : head?.x ?? w * 0.5;
+    const eyeY = lEye && rEye ? (lEye.y + rEye.y) * 0.5 : head ? head.y - ah * 0.025 : h * 0.25;
+    const consoleX = chest?.x ?? faceX;
+    const consoleY = chest ? chest.y + ah * 0.05 : eyeY + ah * 0.27;
+    const haloY = (eyeY + consoleY) * 0.5;
+
+    return {
+      aw,
+      ah,
+      faceX,
+      eyeY,
+      haloY,
+      leftHandX: lHand?.x ?? faceX - aw * 0.2,
+      leftHandY: lHand?.y ?? consoleY + ah * 0.14,
+      rightHandX: rHand?.x ?? faceX + aw * 0.2,
+      rightHandY: rHand?.y ?? consoleY + ah * 0.14,
+      consoleX,
+      consoleY,
+    };
+  }
+
+  private drawHudOverlay(s: ScenicRig, dt: number, t: number, override?: HudAnchors): void {
     const ctx = s.fxCtx;
     if (!ctx) return;
 
@@ -820,23 +952,40 @@ export class AvatarStage {
       expSmooth(dt, gestureTarget > this.gestureIntensity ? 7.5 : 4.5),
     );
 
-    const rootRect = s.root.getBoundingClientRect();
-    const boxRect = s.spriteBox.getBoundingClientRect();
-    if (rootRect.width <= 0 || rootRect.height <= 0 || boxRect.width <= 0 || boxRect.height <= 0) return;
+    let aw: number;
+    let ah: number;
+    let faceX: number;
+    let eyeY: number;
+    let haloY: number;
+    let leftHandX: number;
+    let leftHandY: number;
+    let rightHandX: number;
+    let rightHandY: number;
+    let consoleX: number;
+    let consoleY: number;
 
-    const ax = boxRect.left - rootRect.left;
-    const ay = boxRect.top - rootRect.top;
-    const aw = boxRect.width;
-    const ah = boxRect.height;
+    if (override) {
+      ({ aw, ah, faceX, eyeY, haloY, leftHandX, leftHandY, rightHandX, rightHandY, consoleX, consoleY } = override);
+    } else {
+      const rootRect = s.root.getBoundingClientRect();
+      const boxRect = s.spriteBox.getBoundingClientRect();
+      if (rootRect.width <= 0 || rootRect.height <= 0 || boxRect.width <= 0 || boxRect.height <= 0) return;
 
-    const faceX = ax + aw * 0.5;
-    const eyeY = ay + ah * 0.145;
-    const leftHandX = ax + aw * 0.335;
-    const leftHandY = ay + ah * 0.56;
-    const rightHandX = ax + aw * 0.665;
-    const rightHandY = ay + ah * 0.56;
-    const consoleX = ax + aw * 0.5;
-    const consoleY = ay + ah * 0.42;
+      const ax = boxRect.left - rootRect.left;
+      const ay = boxRect.top - rootRect.top;
+      aw = boxRect.width;
+      ah = boxRect.height;
+
+      faceX = ax + aw * 0.5;
+      eyeY = ay + ah * 0.145;
+      haloY = ay + ah * 0.33;
+      leftHandX = ax + aw * 0.335;
+      leftHandY = ay + ah * 0.56;
+      rightHandX = ax + aw * 0.665;
+      rightHandY = ay + ah * 0.56;
+      consoleX = ax + aw * 0.5;
+      consoleY = ay + ah * 0.42;
+    }
 
     const anim = this.reducedMotion ? 0 : t;
 
@@ -865,12 +1014,12 @@ export class AvatarStage {
       ctx.save();
       const baseR = aw * 0.17;
       const pulseR = baseR + voiceEnergy * aw * 0.045;
-      const grad = ctx.createRadialGradient(consoleX, ay + ah * 0.33, baseR * 0.4, consoleX, ay + ah * 0.33, pulseR * 1.35);
+      const grad = ctx.createRadialGradient(consoleX, haloY, baseR * 0.4, consoleX, haloY, pulseR * 1.35);
       grad.addColorStop(0, `rgba(56, 189, 248, ${(0.08 + voiceEnergy * 0.12).toFixed(3)})`);
       grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(consoleX, ay + ah * 0.33, pulseR * 1.35, 0, Math.PI * 2);
+      ctx.arc(consoleX, haloY, pulseR * 1.35, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.strokeStyle = `rgba(125, 211, 252, ${(0.22 + voiceEnergy * 0.42).toFixed(3)})`;
@@ -880,10 +1029,10 @@ export class AvatarStage {
         const ang = (i / bars) * Math.PI * 2 + anim * 0.4;
         const amp = (0.3 + 0.7 * Math.abs(Math.sin(i * 1.7 + anim * 7))) * voiceEnergy * aw * 0.042;
         ctx.beginPath();
-        ctx.moveTo(consoleX + Math.cos(ang) * baseR, ay + ah * 0.33 + Math.sin(ang) * (baseR * 0.55));
+        ctx.moveTo(consoleX + Math.cos(ang) * baseR, haloY + Math.sin(ang) * (baseR * 0.55));
         ctx.lineTo(
           consoleX + Math.cos(ang) * (baseR + amp),
-          ay + ah * 0.33 + Math.sin(ang) * (baseR * 0.55 + amp * 0.6),
+          haloY + Math.sin(ang) * (baseR * 0.55 + amp * 0.6),
         );
         ctx.stroke();
       }

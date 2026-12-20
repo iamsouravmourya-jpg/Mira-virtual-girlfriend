@@ -84,8 +84,9 @@
           #05080f;
         pointer-events: none; /* empty space never blocks the desktop while click-through is on */
       }
-      body[data-vrm="on"] .stage-wrap {
-        background: transparent; /* true desktop overlay with the VRM as the centerpiece */
+      body[data-bg="desk"] .stage-wrap,
+      body[data-bg="desk"] .scenic-stage {
+        background: transparent; /* explicit transparent desktop overlay mode */
       }
 
       #stage {
@@ -137,7 +138,7 @@
         width: 100%;
         height: 100%;
         pointer-events: none;
-        z-index: 6;
+        z-index: 7;
       }
 
       .ground-ripple {
@@ -760,7 +761,7 @@
       }
     </style>
   </head>
-  <body data-state="idle" data-ct="off" data-vrm="off">
+  <body data-state="idle" data-ct="off" data-vrm="off" data-bg="scene">
     <div class="stage-wrap" id="stage-wrap" aria-label="Ammu interactive assistant stage">
       <canvas id="stage"></canvas>
     </div>
@@ -772,6 +773,7 @@
           <button class="scene-btn active" type="button" data-scene="terrace">Terrace</button>
           <button class="scene-btn" type="button" data-scene="garden">Garden</button>
           <button class="scene-btn" type="button" data-scene="room">Room</button>
+          <button class="scene-btn" type="button" data-scene="desk" title="Transparent desktop overlay">Desk</button>
         </nav>
       </div>
 

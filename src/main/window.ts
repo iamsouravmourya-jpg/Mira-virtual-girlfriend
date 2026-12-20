@@ -99,17 +99,23 @@ export class OverlayWindow {
     this.win.once('ready-to-show', () => this.win.show());
     this.apply();
 
-    // Clear all browser cache/session data so Electron never serves a stale
-    // index.html from a previous build (fixes "old UI stuck after update").
-    void this.win.webContents.session.clearCache();
-    void this.win.webContents.session.clearStorageData();
-
+    // Clear cached HTTP assets so Electron never serves a stale index.html after an update.
     const entry = resolveRendererEntry(process.env.VITE_DEV_SERVER_URL, __dirname);
     if (entry.kind === 'url') {
-      void this.win.loadURL(entry.value);
+      void session.defaultSession
+        .clearCache()
+        .catch(() => undefined)
+        .finally(() => {
+          if (!this.win.isDestroyed()) void this.win.loadURL(entry.value);
+        });
     } else {
       triedFileFallback = true;
-      void this.win.loadFile(entry.value);
+      void session.defaultSession
+        .clearCache()
+        .catch(() => undefined)
+        .finally(() => {
+          if (!this.win.isDestroyed()) void this.win.loadFile(entry.value);
+        });
     }
   }
 
