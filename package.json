@@ -12,13 +12,16 @@
     "start": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/server.cjs && cross-env NODE_ENV=production node dist/server.cjs"
   },
   "dependencies": {
+    "@nut-tree-fork/nut-js": "^4.2.6",
     "@pixiv/three-vrm": "^3.3.3",
     "@types/express": "^5.0.6",
     "dotenv": "^16.4.7",
     "express": "^5.3.0",
     "msedge-tts": "^2.0.4",
+    "playwright-core": "^1.66.1",
     "three": "^0.172.0",
     "tsx": "^4.23.16",
+    "uiohook-napi": "^1.5.5",
     "zod": "^3.24.2",
     "zod-to-json-schema": "^3.24.1"
   },
