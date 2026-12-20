@@ -1,0 +1,368 @@
+import { SentenceSplitter, stripMoodTags } from '../voice/sentence';
+import { VoiceQueue } from './voice-queue';
+import type {
+  AssistantState,
+  MainToRendererEvents,
+  MicResult,
+  MiraApi,
+  Mood,
+  RendererToMainEvents,
+  SystemStats,
+} from '../shared/ipc';
+
+type Listener<K extends keyof MainToRendererEvents> = (payload: MainToRendererEvents[K]) => void;
+
+const TTS_ENDPOINT =
+  ((import.meta as { env?: Record<string, string> }).env?.VITE_TTS_ENDPOINT as string | undefined) || '/api/speak';
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Installs window.mira in standard browser environments so the renderer works
+ * identically with either Electron IPC or the Express/Vite web server.
+ */
+export function installWebBridge(): void {
+  if (typeof window !== 'undefined' && window.mira) return;
+
+  const listeners = new Map<string, Set<Listener<keyof MainToRendererEvents>>>();
+  const emit = <K extends keyof MainToRendererEvents>(ch: K, payload: MainToRendererEvents[K]): void => {
+    const set = listeners.get(ch);
+    if (!set) return;
+    for (const cb of set) (cb as Listener<K>)(payload);
+  };
+
+  let state: AssistantState = 'idle';
+  let activeChatCtrl: AbortController | null = null;
+  let activeTurnId = '';
+  let history: { role: 'user' | 'assistant'; content: string }[] = [];
+  let pttTurnId: string | null = null;
+  let sttConfigured = false;
+  let speechRecognition: {
+    lang: string;
+    interimResults: boolean;
+    onresult: ((ev: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+    onerror: ((ev: { error: string }) => void) | null;
+    onend: (() => void) | null;
+    start(): void;
+    stop(): void;
+  } | null = null;
+  let browserListening = false;
+
+  const setState = (next: AssistantState): void => {
+    state = next;
+    emit('state:change', { state: next });
+    if (next === 'thinking' || next === 'acting') emit('avatar:mood', { mood: 'thinking' });
+  };
+
+  const voiceQueue = new VoiceQueue({
+    endpoint: TTS_ENDPOINT,
+    onChunk: (chunk) => emit('audio:chunk', chunk),
+    onSpeakingStart: () => setState('speaking'),
+    onMoodChange: (mood: Mood) => emit('avatar:mood', { mood }),
+    onError: (msg) => emit('action:log', { text: msg, ok: false }),
+  });
+
+  const cancelTurn = (reason: 'barge_in' | 'cancel'): void => {
+    activeChatCtrl?.abort();
+    activeChatCtrl = null;
+    voiceQueue.cancel();
+    if (browserListening && speechRecognition) {
+      browserListening = false;
+      try {
+        speechRecognition.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (pttTurnId) {
+      emit('mic:stop', { turnId: pttTurnId });
+      pttTurnId = null;
+    }
+    emit('audio:stop', { reason });
+    emit('avatar:mood', { mood: 'calm' });
+    setState('idle');
+  };
+
+  const runChat = async (rawText: string): Promise<void> => {
+    const text = rawText.trim();
+    if (!text) return;
+
+    cancelTurn('barge_in');
+    const turnId = crypto.randomUUID();
+    activeTurnId = turnId;
+    const ctrl = new AbortController();
+    activeChatCtrl = ctrl;
+
+    emit('transcript', { role: 'user', text });
+    setState('thinking');
+    voiceQueue.begin(turnId, 'calm');
+
+    const splitter = new SentenceSplitter();
+    let rawReply = '';
+
+    try {
+      const res = await fetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, history: history.slice(-12) }),
+        signal: ctrl.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error(`Chat server error (${res.status})`);
+      }
+
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      let eventName = 'message';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+
+        let idx = buf.indexOf('\n');
+        while (idx >= 0) {
+          const line = buf.slice(0, idx).replace(/\r$/, '');
+          buf = buf.slice(idx + 1);
+          if (line.startsWith('event:')) {
+            eventName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            const dataStr = line.slice(5).trim();
+            if (dataStr) {
+              const data = JSON.parse(dataStr) as Record<string, unknown>;
+              if (eventName === 'delta' && typeof data.text === 'string') {
+                rawReply += data.text;
+                for (const utt of splitter.push(data.text)) {
+                  voiceQueue.enqueue(utt);
+                }
+              } else if (eventName === 'stage') {
+                emit('stage:action', {
+                  scene: data.scene as 'terrace' | 'garden' | 'room' | undefined,
+                  pose: data.pose as 'wave' | 'walk' | 'shy' | 'calm' | undefined,
+                  walkTo: typeof data.walkTo === 'number' ? data.walkTo : undefined,
+                });
+              } else if (eventName === 'tool') {
+                const name = String(data.name ?? 'tool');
+                if (data.status === 'start') {
+                  emit('action:log', { text: `▶ ${name}()` });
+                } else {
+                  emit('action:log', {
+                    text: `${data.ok ? '✓' : '✗'} ${name}: ${String(data.message ?? '')}`,
+                    ok: Boolean(data.ok),
+                  });
+                }
+              } else if (eventName === 'error') {
+                throw new Error(String(data.message ?? 'LLM stream error'));
+              }
+            }
+          } else if (line === '') {
+            eventName = 'message';
+          }
+          idx = buf.indexOf('\n');
+        }
+      }
+
+      for (const utt of splitter.flush()) {
+        voiceQueue.enqueue(utt);
+      }
+
+      const cleanTranscript = stripMoodTags(rawReply);
+      if (cleanTranscript) {
+        emit('transcript', { role: 'assistant', text: cleanTranscript });
+        history = [...history, { role: 'user' as const, content: text }, { role: 'assistant' as const, content: rawReply }].slice(-12);
+      }
+
+      const queuedAudio = await voiceQueue.finish();
+      if (!queuedAudio && activeChatCtrl === ctrl) {
+        activeChatCtrl = null;
+        emit('avatar:mood', { mood: 'calm' });
+        setState('idle');
+      }
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        const msg = err instanceof Error ? err.message : String(err);
+        emit('notice', { level: 'error', message: msg });
+        emit('avatar:mood', { mood: 'calm' });
+        setState('idle');
+      }
+    } finally {
+      if (activeChatCtrl === ctrl && state !== 'speaking') {
+        activeChatCtrl = null;
+      }
+    }
+  };
+
+  const toggleBrowserSpeech = (): void => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => NonNullable<typeof speechRecognition>;
+      webkitSpeechRecognition?: new () => NonNullable<typeof speechRecognition>;
+    };
+    const Ctor = win.SpeechRecognition ?? win.webkitSpeechRecognition;
+    if (!Ctor) {
+      emit('notice', { level: 'info', message: 'Voice input needs microphone + Chromium SpeechRecognition or GROQ_API_KEY.' });
+      return;
+    }
+
+    if (browserListening && speechRecognition) {
+      browserListening = false;
+      speechRecognition.stop();
+      setState('idle');
+      return;
+    }
+
+    cancelTurn('barge_in');
+    const rec = new Ctor();
+    rec.lang = 'en-IN';
+    rec.interimResults = false;
+    speechRecognition = rec;
+    browserListening = true;
+    setState('listening');
+
+    rec.onresult = (ev) => {
+      const phrase = ev.results[0]?.[0]?.transcript?.trim();
+      browserListening = false;
+      if (phrase) {
+        void runChat(phrase);
+      } else {
+        setState('idle');
+      }
+    };
+    rec.onerror = (ev) => {
+      browserListening = false;
+      emit('action:log', { text: `Mic error: ${ev.error}`, ok: false });
+      setState('idle');
+    };
+    rec.onend = () => {
+      browserListening = false;
+      if (state === 'listening') setState('idle');
+    };
+    rec.start();
+  };
+
+  const transcribeViaServer = async (m: MicResult & { auto?: boolean }): Promise<void> => {
+    if (!sttConfigured) return;
+    if (m.auto && state !== 'idle') return;
+    if (m.durationMs < 400 || m.peakRms < (m.auto ? 0.025 : 0.012)) {
+      if (!m.auto) setState('idle');
+      return;
+    }
+    setState('transcribing');
+    try {
+      const res = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64: bytesToBase64(m.data), mime: m.mime }),
+      });
+      if (!res.ok) throw new Error(`STT ${res.status}`);
+      const { text } = (await res.json()) as { text?: string };
+      const cleaned = text?.trim() ?? '';
+      if (!cleaned) {
+        setState('idle');
+        return;
+      }
+      if (m.auto && !/\b(mira|meera|mera|miira)\b|मीरा/i.test(cleaned)) {
+        emit('action:log', { text: `Heard (ignored, say "Mira"): "${cleaned.slice(0, 60)}"` });
+        setState('idle');
+        return;
+      }
+      void runChat(cleaned);
+    } catch (err) {
+      emit('action:log', { text: `STT error: ${err instanceof Error ? err.message : String(err)}`, ok: false });
+      setState('idle');
+    }
+  };
+
+  const pollStats = async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/stats');
+      if (res.ok) emit('sys:stats', (await res.json()) as SystemStats);
+    } catch {
+      /* ignore transient fetch errors */
+    }
+  };
+
+  const pollHealth = async (): Promise<void> => {
+    try {
+      const res = await fetch('/api/health');
+      if (!res.ok) return;
+      const data = (await res.json()) as { llmProvider?: string | null; sttConfigured?: boolean; avatarPresent?: boolean };
+      sttConfigured = Boolean(data.sttConfigured);
+      emit('action:log', {
+        text: `Ready · Voice: hi-IN-SwaraNeural (edge-tts) · Brain: ${data.llmProvider ?? 'demo Hinglish'}`,
+        ok: true,
+      });
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const api: MiraApi = {
+    on(ch, cb) {
+      let set = listeners.get(ch);
+      if (!set) {
+        set = new Set();
+        listeners.set(ch, set);
+      }
+      set.add(cb as Listener<keyof MainToRendererEvents>);
+      return () => set?.delete(cb as Listener<keyof MainToRendererEvents>);
+    },
+    send<K extends keyof RendererToMainEvents>(ch: K, p: RendererToMainEvents[K]) {
+      if (ch === 'ui:ready') {
+        void pollHealth();
+        void pollStats();
+        window.setInterval(() => void pollStats(), 2000);
+      } else if (ch === 'chat:send') {
+        void runChat((p as RendererToMainEvents['chat:send']).text);
+      } else if (ch === 'chat:stop') {
+        cancelTurn('cancel');
+        emit('action:log', { text: 'Playback stopped.' });
+      } else if (ch === 'mic:toggle') {
+        if (sttConfigured) {
+          if (state === 'listening' && pttTurnId) {
+            emit('mic:stop', { turnId: pttTurnId });
+            pttTurnId = null;
+          } else {
+            cancelTurn('barge_in');
+            pttTurnId = crypto.randomUUID();
+            setState('listening');
+            emit('mic:start', { turnId: pttTurnId });
+          }
+        } else {
+          toggleBrowserSpeech();
+        }
+      } else if (ch === 'mic:audio') {
+        void transcribeViaServer(p as RendererToMainEvents['mic:audio']);
+      } else if (ch === 'mic:error') {
+        emit('action:log', { text: (p as RendererToMainEvents['mic:error']).message, ok: false });
+      } else if (ch === 'audio:ended') {
+        const id = (p as RendererToMainEvents['audio:ended']).utteranceId;
+        if (id === activeTurnId) {
+          activeChatCtrl = null;
+          emit('avatar:mood', { mood: 'calm' });
+          setState('idle');
+        }
+      } else if (ch === 'ui:maximize') {
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+        else void document.documentElement.requestFullscreen?.().catch(() => undefined);
+      } else if (ch === 'ui:minimize') {
+        emit('action:log', { text: 'Window minimize is desktop-only.' });
+      } else if (ch === 'ui:quit') {
+        cancelTurn('cancel');
+        emit('action:log', { text: 'Session stopped (close the browser tab to exit).' });
+      }
+    },
+  };
+
+  window.mira = api;
+}
+
+installWebBridge();

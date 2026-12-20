@@ -1,0 +1,6 @@
+{
+  "name": "MIRA",
+  "description": "Mira virtual companion with VRM 3D avatar stage, real-time lip-sync, voice interaction, and memory.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

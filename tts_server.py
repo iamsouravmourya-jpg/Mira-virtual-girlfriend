@@ -9,6 +9,7 @@ from typing import Optional
 import edge_tts
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
@@ -18,9 +19,28 @@ DEFAULT_PITCH = "+3Hz"
 
 app = FastAPI(title="Mira Edge-TTS Sidecar")
 
+# Enable CORS for local frontend and Electron dev origins.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Accept"],
+)
+
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_INLINE_CODE_RE = re.compile(r"`([^`]*)`")
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
-_MD_RE = re.compile(r"[`*_~>#]+")
+_MOOD_TAG_RE = re.compile(r"\[(happy|shy|thinking|calm|neutral|teasing)\]", re.IGNORECASE)
+_MD_RE = re.compile(r"[*_~>#|]+")
 _EMOJI_RE = re.compile(
     "["
     "\U0001F300-\U0001FAFF"
@@ -33,9 +53,11 @@ _EMOJI_RE = re.compile(
 
 
 def clean_speech_text(text: str) -> str:
-    """Strip markdown, code blocks, URLs, and emojis before TTS synthesis."""
+    """Strip mood tags, markdown, code blocks, URLs, and emojis before TTS synthesis."""
     cleaned = _CODE_BLOCK_RE.sub(" ", text)
+    cleaned = _INLINE_CODE_RE.sub(r"\1", cleaned)
     cleaned = _URL_RE.sub(" ", cleaned)
+    cleaned = _MOOD_TAG_RE.sub(" ", cleaned)
     cleaned = _EMOJI_RE.sub(" ", cleaned)
     cleaned = _MD_RE.sub("", cleaned)
     cleaned = re.sub(r"\s+", " ", cleaned).strip()

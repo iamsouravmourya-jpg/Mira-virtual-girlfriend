@@ -16,7 +16,7 @@ export interface SpeechOptions {
 export class SpeechPipeline {
   private seq = 0;
   private tail: Promise<void> = Promise.resolve();
-  private mood: Mood = 'neutral';
+  private mood: Mood = 'calm';
   private started = false;
 
   constructor(private readonly o: SpeechOptions) {}

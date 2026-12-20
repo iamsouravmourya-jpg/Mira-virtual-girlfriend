@@ -49,7 +49,7 @@ class FallbackLlmProvider implements LlmProvider {
 }
 
 function buildGemini(c: AppConfig): LlmProvider {
-  const model = c.LLM_MODEL ?? 'gemini-3.5-flash-lite';
+  const model = c.LLM_MODEL ?? 'gemini-2.5-flash';
   return new GeminiProvider({
     apiKey: c.GEMINI_API_KEY!,
     model,
@@ -64,26 +64,26 @@ function buildGroq(c: AppConfig): LlmProvider {
     name: 'groq',
     baseUrl: 'https://api.groq.com/openai/v1',
     apiKey: c.GROQ_API_KEY!,
-    model: c.LLM_MODEL ?? 'openai/gpt-oss-120b',
-    visionModel: c.VISION_MODEL ?? 'openai/gpt-oss-120b',
-    utilityModel: c.UTILITY_MODEL ?? 'openai/gpt-oss-20b',
+    model: c.LLM_MODEL ?? 'llama-3.3-70b-versatile',
+    visionModel: c.VISION_MODEL ?? 'meta-llama/llama-4-scout-17b-16e-instruct',
+    utilityModel: c.UTILITY_MODEL ?? 'llama-3.1-8b-instant',
   });
 }
 
 export function createLlm(c: AppConfig): LlmProvider {
   if (c.LLM_PROVIDER === 'gemini') {
-    if (!c.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY missing in .env');
+    if (!c.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY missing in environment');
     const primary = buildGemini(c);
     return c.GROQ_API_KEY ? new FallbackLlmProvider(primary, buildGroq(c)) : primary;
   }
   if (c.LLM_PROVIDER === 'groq') {
-    if (!c.GROQ_API_KEY) throw new Error('GROQ_API_KEY missing in .env');
+    if (!c.GROQ_API_KEY) throw new Error('GROQ_API_KEY missing in environment');
     const primary = buildGroq(c);
     return c.GEMINI_API_KEY ? new FallbackLlmProvider(primary, buildGemini(c)) : primary;
   }
   const apiKey = c.LLM_API_KEY;
   const baseUrl = c.LLM_BASE_URL;
-  if (!apiKey || !baseUrl) throw new Error('LLM_API_KEY / LLM_BASE_URL missing in .env');
+  if (!apiKey || !baseUrl) throw new Error('LLM_API_KEY / LLM_BASE_URL missing in environment');
   return new OpenAiCompatProvider({
     name: c.LLM_PROVIDER,
     baseUrl,
@@ -92,4 +92,14 @@ export function createLlm(c: AppConfig): LlmProvider {
     visionModel: c.VISION_MODEL ?? 'meta-llama/llama-4-scout-17b-16e-instruct',
     utilityModel: c.UTILITY_MODEL ?? 'llama-3.1-8b-instant',
   });
+}
+
+export function tryCreateLlm(c: AppConfig): LlmProvider | null {
+  try {
+    return createLlm(c);
+  } catch {
+    if (c.GEMINI_API_KEY) return buildGemini(c);
+    if (c.GROQ_API_KEY) return buildGroq(c);
+    return null;
+  }
 }

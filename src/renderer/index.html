@@ -1,228 +1,683 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>MIRA</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Mira virtual companion with animated scenic stage, VRM 3D avatar support, real-time lip-sync, voice interaction, and memory." />
+    <meta property="og:title" content="Mira" />
+    <meta property="og:description" content="Mira virtual companion with animated scenic stage, VRM 3D avatar support, real-time lip-sync, voice interaction, and memory." />
+    <title>Mira</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
       :root {
-        --bg: #040711;
-        --panel: rgba(10, 16, 32, 0.78);
-        --panel-hi: rgba(16, 25, 48, 0.88);
-        --border: rgba(56, 189, 248, 0.22);
-        --border-pink: rgba(244, 114, 182, 0.28);
-        --cyan: #38bdf8;
-        --pink: #f472b6;
-        --violet: #a78bfa;
+        --bg: #080b14;
+        --surface: rgba(14, 19, 32, 0.86);
+        --surface-elev: rgba(20, 27, 44, 0.92);
+        --border: rgba(255, 255, 255, 0.085);
+        --border-strong: rgba(255, 255, 255, 0.16);
+        --text: #f4f6fb;
+        --text-soft: #b8c2d6;
+        --muted: #7f8ca3;
+        --accent: #f472b6;
+        --accent-2: #60a5fa;
+        --accent-bg: rgba(244, 114, 182, 0.14);
         --green: #4ade80;
-        --amber: #fbbf24;
         --red: #f87171;
-        --text: #f1f5f9;
-        --muted: #94a3b8;
+        --amber: #fbbf24;
+        --radius: 16px;
+        --radius-sm: 10px;
       }
+
       * {
         box-sizing: border-box;
       }
+
       html,
       body {
         margin: 0;
         height: 100%;
-        background:
-          radial-gradient(circle at 50% 42%, rgba(56, 189, 248, 0.12) 0%, transparent 55%),
-          radial-gradient(circle at 75% 25%, rgba(244, 114, 182, 0.08) 0%, transparent 45%),
-          var(--bg);
+        background: var(--bg);
         color: var(--text);
-        font: 13px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif;
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
         overflow: hidden;
-        user-select: none;
+        -webkit-font-smoothing: antialiased;
       }
+
+      button,
+      input {
+        font-family: inherit;
+      }
+
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent-2);
+        outline-offset: 2px;
+      }
+
       [hidden] {
         display: none !important;
       }
+
       ::-webkit-scrollbar {
         width: 5px;
       }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
       ::-webkit-scrollbar-thumb {
-        background: rgba(148, 163, 184, 0.25);
+        background: rgba(255, 255, 255, 0.14);
         border-radius: 99px;
       }
 
+      /* App Shell */
       .app {
         display: grid;
-        grid-template-rows: 48px 1fr 118px;
+        grid-template-rows: 54px minmax(0, 1fr);
         height: 100vh;
-        padding: 10px;
-        gap: 10px;
+        width: 100vw;
+        background: #070a12;
       }
 
-      /* Header */
+      /* Top Bar — Single row, 3 clean zones */
       .topbar {
-        -webkit-app-region: drag;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0 14px;
-        background: var(--panel);
-        backdrop-filter: blur(14px);
-        border: 1px solid var(--border);
-        border-radius: 14px;
+        gap: 24px;
+        padding: 0 20px;
+        background: rgba(9, 13, 24, 0.92);
+        border-bottom: 1px solid var(--border);
+        z-index: 10;
       }
+
       .brand {
+        font-size: 18px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--text);
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+
+      .scene-nav {
         display: flex;
         align-items: center;
-        gap: 10px;
-        font-weight: 700;
-        letter-spacing: 2px;
+        gap: 4px;
+        padding: 4px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+      }
+
+      .scene-btn {
+        border: 0;
+        background: transparent;
+        color: var(--text-soft);
         font-size: 13px;
-        background: linear-gradient(90deg, var(--cyan), var(--pink));
-        -webkit-background-clip: text;
-        -webkit-text-fill-color: transparent;
+        font-weight: 500;
+        padding: 6px 14px;
+        border-radius: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 180ms cubic-bezier(0.16, 1, 0.3, 1), color 180ms;
       }
-      .dot {
-        width: 10px;
-        height: 10px;
+      .scene-btn:hover {
+        color: var(--text);
+      }
+      .scene-btn.active {
+        background: rgba(255, 255, 255, 0.12);
+        color: #fff;
+      }
+
+      .top-actions {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-shrink: 0;
+      }
+
+      .clock {
+        font-family: "JetBrains Mono", monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .wake-btn {
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-soft);
+        border-radius: 9px;
+        padding: 7px 14px;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 180ms, border-color 180ms, color 180ms;
+      }
+      .wake-btn.active {
+        background: rgba(74, 222, 128, 0.12);
+        border-color: rgba(74, 222, 128, 0.38);
+        color: #86efac;
+      }
+
+      /* Main 2-column Stage + Companion Panel */
+      .workspace {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 372px;
+        min-height: 0;
+        height: 100%;
+      }
+
+      /* Hero Scenic Stage */
+      .stage-wrap {
+        position: relative;
+        overflow: hidden;
+        min-height: 0;
+        background: #0a0f1d;
+        transition: box-shadow 250ms ease;
+      }
+      body[data-state="listening"] .stage-wrap {
+        box-shadow: inset 0 0 0 2px rgba(248, 113, 113, 0.55);
+      }
+      body[data-state="speaking"] .stage-wrap {
+        box-shadow: inset 0 0 0 2px rgba(244, 114, 182, 0.45);
+      }
+
+      .scenic-stage {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        cursor: pointer;
+      }
+
+      .scenic-bg {
+        position: absolute;
+        inset: -3%;
+        width: 106%;
+        height: 106%;
+        object-fit: cover;
+        object-position: center bottom;
+        will-change: transform;
+        pointer-events: none;
+        user-select: none;
+      }
+
+      .scenic-bg-fade {
+        opacity: 0;
+        transition: opacity 600ms ease;
+      }
+
+      .scenic-vignette {
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(to top, rgba(6, 9, 18, 0.72) 0%, rgba(6, 9, 18, 0.12) 22%, transparent 45%),
+          linear-gradient(to bottom, rgba(6, 9, 18, 0.38) 0%, transparent 18%);
+        pointer-events: none;
+      }
+
+      .scenic-fx {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 6;
+      }
+
+      .ground-ripple {
+        position: absolute;
+        bottom: 9.5%;
+        width: 84px;
+        height: 24px;
         border-radius: 50%;
-        background: var(--cyan);
-        box-shadow: 0 0 10px var(--cyan);
-        flex: 0 0 auto;
+        border: 2px solid rgba(255, 255, 255, 0.75);
+        transform: translateX(-50%) scale(0.3);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 3;
       }
-      body[data-state="listening"] .dot {
-        background: var(--red);
-        box-shadow: 0 0 12px var(--red);
-        animation: pulse 1s ease-in-out infinite;
+      .ground-ripple.active {
+        animation: rippleOut 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
       }
-      body[data-state="thinking"] .dot,
-      body[data-state="acting"] .dot,
-      body[data-state="transcribing"] .dot {
-        background: var(--amber);
-        box-shadow: 0 0 12px var(--amber);
-      }
-      body[data-state="speaking"] .dot {
-        background: var(--pink);
-        box-shadow: 0 0 12px var(--pink);
-      }
-      @keyframes pulse {
-        0%,
-        100% {
-          transform: scale(1);
-          opacity: 1;
+      @keyframes rippleOut {
+        0% {
+          opacity: 0.9;
+          transform: translateX(-50%) scale(0.35);
         }
-        50% {
-          transform: scale(1.35);
-          opacity: 0.7;
+        100% {
+          opacity: 0;
+          transform: translateX(-50%) scale(1.65);
         }
       }
 
-      .top-controls {
-        -webkit-app-region: no-drag;
+      .ground-shadow {
+        position: absolute;
+        bottom: 9.6%;
+        left: 50%;
+        width: clamp(118px, 16vw, 196px);
+        height: 28px;
+        border-radius: 50%;
+        background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.68) 0%, rgba(4, 6, 14, 0.25) 55%, transparent 78%);
+        transform: translateX(-50%);
+        filter: blur(5px);
+        pointer-events: none;
+        will-change: left, transform, opacity;
+        z-index: 4;
+      }
+
+      .mira-actor {
+        position: absolute;
+        bottom: 10%;
+        left: 50%;
+        height: min(82%, 690px);
+        aspect-ratio: 3 / 4;
+        transform: translateX(-50%);
+        pointer-events: none;
+        will-change: left;
+        z-index: 5;
+      }
+
+      .mira-sprite-box {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        transform-origin: center 94%;
+        will-change: transform;
+      }
+
+      .mira-sprite {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        object-position: center bottom;
+        opacity: 0;
+        will-change: opacity;
+        filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.26));
+        user-select: none;
+        pointer-events: none;
+      }
+
+      #stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        z-index: 5;
+        pointer-events: none;
+      }
+
+      /* Subtitle speech overlay (appears when Mira speaks) */
+      #bubble {
+        position: absolute;
+        top: 18px;
+        left: 50%;
+        transform: translate(-50%, -6px);
+        width: min(640px, calc(100% - 40px));
+        z-index: 8;
+        padding: 12px 18px;
+        border-radius: 14px;
+        background: rgba(10, 14, 26, 0.84);
+        backdrop-filter: blur(16px);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        color: #f8fafc;
+        font-size: 14.5px;
+        line-height: 1.5;
+        text-align: center;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 220ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.36);
+      }
+      #bubble.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+
+      /* Bottom overlay toolbar on stage */
+      .stage-bottom {
+        position: absolute;
+        left: 20px;
+        right: 20px;
+        bottom: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        z-index: 8;
+        pointer-events: none;
+      }
+
+      .stage-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 5px;
+        background: rgba(10, 14, 26, 0.72);
+        backdrop-filter: blur(14px);
+        border: 1px solid var(--border-strong);
+        border-radius: 12px;
+        pointer-events: auto;
+      }
+
+      .stage-btn {
+        border: 0;
+        background: transparent;
+        color: var(--text);
+        font-size: 12.5px;
+        font-weight: 500;
+        padding: 7px 13px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 160ms ease, color 160ms ease;
+      }
+      .stage-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+
+      .stage-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: rgba(244, 246, 251, 0.88);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.7);
+        white-space: nowrap;
+      }
+
+      #viz {
+        width: 84px;
+        height: 22px;
+        opacity: 0.9;
+      }
+
+      /* Right Panel — Chat / System */
+      .side-panel {
+        display: grid;
+        grid-template-rows: 52px minmax(0, 1fr);
+        background: var(--surface);
+        border-left: 1px solid var(--border);
+        min-height: 0;
+      }
+
+      .side-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 16px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      .side-tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .tab-btn {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 600;
+        padding: 7px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: color 160ms, background 160ms;
+      }
+      .tab-btn:hover {
+        color: var(--text);
+      }
+      .tab-btn.active {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.08);
+      }
+
+      .quiet-btn {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 6px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .quiet-btn:hover {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.06);
+      }
+
+      .tab-pane {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        height: 100%;
+      }
+
+      /* Chat pane */
+      #chat-log {
+        flex: 1;
+        overflow-y: auto;
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .msg {
+        max-width: 88%;
+        padding: 10px 14px;
+        border-radius: 14px;
+        font-size: 13.5px;
+        line-height: 1.5;
+        word-break: break-word;
+        animation: msgIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      @keyframes msgIn {
+        from {
+          opacity: 0;
+          transform: translateY(5px);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0);
+        }
+      }
+
+      .msg.user {
+        align-self: flex-end;
+        background: rgba(96, 165, 250, 0.16);
+        border: 1px solid rgba(96, 165, 250, 0.28);
+        color: #eff6ff;
+        border-bottom-right-radius: 4px;
+      }
+
+      .msg.assistant {
+        align-self: flex-start;
+        background: rgba(244, 114, 182, 0.12);
+        border: 1px solid rgba(244, 114, 182, 0.24);
+        color: #fdf2f8;
+        border-bottom-left-radius: 4px;
+      }
+
+      .msg .meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        font-size: 11px;
+        color: var(--muted);
+        margin-bottom: 4px;
+      }
+
+      .msg .meta strong {
+        font-weight: 600;
+        color: var(--text-soft);
+      }
+
+      .starters {
+        display: flex;
+        gap: 6px;
+        padding: 0 16px 10px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .starters::-webkit-scrollbar {
+        display: none;
+      }
+
+      .starter-btn {
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text-soft);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 6px 11px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: background 160ms, color 160ms, border-color 160ms;
+      }
+      .starter-btn:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: var(--text);
+        border-color: rgba(255, 255, 255, 0.26);
+      }
+
+      .composer {
+        padding: 12px 16px 16px;
+        border-top: 1px solid var(--border);
+        background: rgba(9, 13, 24, 0.65);
+      }
+
+      #bar {
         display: flex;
         align-items: center;
         gap: 8px;
       }
-      .clock {
-        font-family: Consolas, monospace;
-        color: var(--muted);
-        font-size: 12px;
-        margin-right: 4px;
-      }
-      .pill-btn {
-        border: 1px solid var(--border);
-        background: rgba(56, 189, 248, 0.1);
-        color: var(--cyan);
-        border-radius: 99px;
-        padding: 4px 12px;
-        font: 600 11px/1.4 "Segoe UI", sans-serif;
-        cursor: pointer;
-        letter-spacing: 0.5px;
-        transition: all 0.2s;
-      }
-      .pill-btn.active {
-        background: rgba(74, 222, 128, 0.15);
-        border-color: rgba(74, 222, 128, 0.45);
-        color: var(--green);
-      }
-      .win-btn {
-        width: 26px;
-        height: 26px;
-        border: 1px solid rgba(255, 255, 255, 0.12);
+
+      #mic-btn {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        border: 1px solid var(--border-strong);
         background: rgba(255, 255, 255, 0.05);
         color: var(--text);
-        border-radius: 8px;
-        cursor: pointer;
-        font-size: 13px;
         display: grid;
         place-items: center;
-        transition: background 0.15s;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 180ms, border-color 180ms;
       }
-      .win-btn:hover {
-        background: rgba(255, 255, 255, 0.14);
+      #mic-btn:hover {
+        background: rgba(255, 255, 255, 0.12);
       }
-      .win-btn.close:hover {
-        background: #dc2626;
-        border-color: #dc2626;
+      body[data-state="listening"] #mic-btn {
+        background: #ef4444;
+        border-color: #f87171;
+        color: #fff;
       }
 
-      /* Main 3-column grid */
-      .main {
-        display: grid;
-        grid-template-columns: 245px 1fr 345px;
-        gap: 10px;
-        min-height: 0;
+      #chat-input {
+        flex: 1;
+        min-width: 0;
+        height: 40px;
+        padding: 0 13px;
+        border-radius: 10px;
+        border: 1px solid var(--border-strong);
+        background: rgba(6, 9, 18, 0.85);
+        color: var(--text);
+        font-size: 13.5px;
+        outline: none;
+        transition: border-color 160ms;
       }
-      .panel {
-        background: var(--panel);
-        backdrop-filter: blur(14px);
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        padding: 13px;
-        display: flex;
-        flex-direction: column;
-        min-height: 0;
+      #chat-input::placeholder {
+        color: var(--muted);
       }
-      .panel-head {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
+      #chat-input:focus {
+        border-color: var(--accent);
+      }
+
+      #stop-btn {
+        height: 40px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(248, 113, 113, 0.4);
+        background: rgba(239, 68, 68, 0.16);
+        color: #fecaca;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      #stop-btn:disabled {
+        display: none;
+      }
+
+      #send-btn {
+        height: 40px;
+        padding: 0 16px;
+        border-radius: 10px;
+        border: 0;
+        background: linear-gradient(135deg, #ec4899, #6366f1);
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: opacity 160ms, transform 120ms;
+      }
+      #send-btn:hover {
+        opacity: 0.92;
+      }
+      #send-btn:active {
+        transform: scale(0.97);
+      }
+
+      /* System pane */
+      .sys-pane {
+        padding: 16px;
+        gap: 18px;
+        overflow-y: auto;
+      }
+
+      .sys-group-title {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-soft);
         margin-bottom: 10px;
       }
-      .panel-title {
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 1.4px;
-        color: var(--cyan);
-        text-transform: uppercase;
-      }
-      .mini-btn {
-        border: 1px solid rgba(255, 255, 255, 0.12);
-        background: rgba(255, 255, 255, 0.05);
-        color: var(--muted);
-        border-radius: 6px;
-        padding: 2px 7px;
-        font-size: 11px;
-        cursor: pointer;
-      }
-      .mini-btn:hover {
-        color: var(--text);
-        border-color: var(--cyan);
-      }
 
-      /* Left stats */
-      .stat-card {
-        background: rgba(255, 255, 255, 0.03);
-        border: 1px solid rgba(255, 255, 255, 0.06);
-        border-radius: 10px;
-        padding: 9px 10px;
-        margin-bottom: 8px;
+      .metric-row {
+        margin-bottom: 12px;
       }
-      .stat-head {
+      .metric-head {
         display: flex;
         justify-content: space-between;
-        font-size: 11.5px;
-        margin-bottom: 5px;
+        font-size: 12.5px;
         color: var(--muted);
+        margin-bottom: 6px;
       }
-      .stat-head strong {
+      .metric-head strong {
         color: var(--text);
-        font-family: Consolas, monospace;
+        font-family: "JetBrains Mono", monospace;
+        font-variant-numeric: tabular-nums;
+        font-weight: 500;
       }
       .bar-track {
         height: 6px;
@@ -234,313 +689,78 @@
         height: 100%;
         width: 0%;
         border-radius: 99px;
-        background: linear-gradient(90deg, var(--cyan), var(--pink));
-        transition: width 0.45s ease;
+        background: linear-gradient(90deg, var(--accent-2), var(--accent));
+        transition: width 400ms ease;
       }
-      .badges {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 6px;
-        margin-bottom: 10px;
-      }
-      .badge {
-        background: rgba(56, 189, 248, 0.07);
-        border: 1px solid rgba(56, 189, 248, 0.18);
-        border-radius: 8px;
-        padding: 6px 8px;
-        font-size: 10.5px;
-      }
-      .badge span {
-        display: block;
-        color: var(--muted);
-        font-size: 9.5px;
-        letter-spacing: 0.6px;
-      }
-      .badge strong {
-        color: var(--cyan);
-        font-family: Consolas, monospace;
-      }
-      .quick-actions {
-        margin-top: auto;
-        display: grid;
-        gap: 6px;
-      }
-      .quick-btn {
-        text-align: left;
-        padding: 8px 10px;
-        border-radius: 9px;
-        border: 1px solid rgba(56, 189, 248, 0.18);
-        background: rgba(56, 189, 248, 0.06);
-        color: var(--text);
-        font: inherit;
+
+      .sys-meta {
         font-size: 12px;
-        cursor: pointer;
-        transition: all 0.18s;
+        color: var(--muted);
+        line-height: 1.6;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
       }
-      .quick-btn:hover {
-        background: rgba(56, 189, 248, 0.16);
-        border-color: var(--cyan);
-        transform: translateX(2px);
+      .sys-meta strong {
+        color: var(--text-soft);
+        font-weight: 500;
       }
 
-      /* Center stage */
-      .stage-wrap {
-        position: relative;
-        background:
-          radial-gradient(circle at 50% 48%, rgba(56, 189, 248, 0.13), rgba(5, 9, 20, 0.65) 72%);
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        overflow: hidden;
+      .log-section {
+        flex: 1;
         display: flex;
-        align-items: center;
-        justify-content: center;
-        transition: border-color 0.3s, box-shadow 0.3s;
-      }
-      body[data-state="listening"] .stage-wrap {
-        border-color: rgba(248, 113, 113, 0.55);
-        box-shadow: 0 0 28px rgba(248, 113, 113, 0.12) inset;
-      }
-      body[data-state="speaking"] .stage-wrap {
-        border-color: rgba(244, 114, 182, 0.55);
-        box-shadow: 0 0 32px rgba(244, 114, 182, 0.14) inset;
-      }
-      .hud-ring {
-        position: absolute;
-        width: 330px;
-        height: 330px;
-        border-radius: 50%;
-        border: 1px dashed rgba(56, 189, 248, 0.28);
-        box-shadow: 0 0 60px rgba(56, 189, 248, 0.08) inset;
-        pointer-events: none;
-        animation: spin 30s linear infinite;
-      }
-      .hud-ring-inner {
-        position: absolute;
-        width: 265px;
-        height: 265px;
-        border-radius: 50%;
-        border: 1px solid rgba(244, 114, 182, 0.16);
-        pointer-events: none;
-        animation: spin-rev 22s linear infinite;
-      }
-      @keyframes spin {
-        to {
-          transform: rotate(360deg);
-        }
-      }
-      @keyframes spin-rev {
-        to {
-          transform: rotate(-360deg);
-        }
-      }
-      #stage {
-        position: relative;
-        width: 100%;
-        height: 100%;
-        z-index: 1;
-      }
-      #viz {
-        position: absolute;
-        bottom: 48px;
-        left: 50%;
-        transform: translateX(-50%);
-        width: 220px;
-        height: 26px;
-        z-index: 2;
-        pointer-events: none;
-        opacity: 0.85;
-      }
-      .state-pill {
-        position: absolute;
-        bottom: 12px;
-        left: 50%;
-        transform: translateX(-50%);
-        z-index: 2;
-        padding: 5px 16px;
-        border-radius: 99px;
-        background: rgba(5, 9, 20, 0.88);
-        border: 1px solid var(--border);
-        font: 700 11px/1.3 Consolas, monospace;
-        letter-spacing: 1.4px;
-        color: var(--cyan);
-        text-transform: uppercase;
-        white-space: nowrap;
-      }
-      #bubble {
-        position: absolute;
-        top: 12px;
-        left: 14px;
-        right: 14px;
-        z-index: 3;
-        padding: 9px 14px;
-        border-radius: 12px;
-        background: rgba(15, 23, 42, 0.92);
-        border: 1px solid var(--border-pink);
-        font-size: 12.5px;
-        opacity: 0;
-        transform: translateY(-4px);
-        transition: opacity 0.25s, transform 0.25s;
-        pointer-events: none;
-      }
-      #bubble.show {
-        opacity: 1;
-        transform: translateY(0);
+        flex-direction: column;
+        min-height: 140px;
+        padding-top: 12px;
+        border-top: 1px solid var(--border);
       }
 
-      /* Right conversation */
-      #chat-log {
+      #action-log {
         flex: 1;
         overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        gap: 9px;
-        padding-right: 4px;
-        user-select: text;
-      }
-      .msg {
-        padding: 9px 12px;
-        border-radius: 12px;
-        font-size: 12.5px;
-        line-height: 1.45;
-        word-break: break-word;
-        animation: fadeIn 0.2s ease;
-      }
-      @keyframes fadeIn {
-        from {
-          opacity: 0;
-          transform: translateY(4px);
-        }
-        to {
-          opacity: 1;
-          transform: translateY(0);
-        }
-      }
-      .msg.user {
-        align-self: flex-end;
-        max-width: 88%;
-        background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(99, 102, 241, 0.16));
-        border: 1px solid rgba(56, 189, 248, 0.35);
-        color: #e0f2fe;
-        border-bottom-right-radius: 4px;
-      }
-      .msg.assistant {
-        align-self: flex-start;
-        max-width: 92%;
-        background: linear-gradient(135deg, rgba(244, 114, 182, 0.15), rgba(167, 139, 250, 0.12));
-        border: 1px solid rgba(244, 114, 182, 0.34);
-        color: #fdf2f8;
-        border-bottom-left-radius: 4px;
-      }
-      .msg .meta {
-        display: flex;
-        justify-content: space-between;
-        gap: 10px;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.8px;
-        opacity: 0.65;
-        margin-bottom: 3px;
-      }
-
-      /* Bottom console + input */
-      .bottom {
-        background: var(--panel);
-        backdrop-filter: blur(14px);
-        border: 1px solid var(--border);
-        border-radius: 14px;
-        padding: 8px 12px;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 7px;
-      }
-      #action-log {
-        height: 40px;
-        overflow-y: auto;
-        font: 11.5px/1.4 Consolas, monospace;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11.5px;
+        line-height: 1.55;
         color: var(--muted);
         user-select: text;
+      }
+      .log-line {
+        padding: 2px 0;
+        word-break: break-word;
       }
       .log-line.ok {
-        color: var(--green);
+        color: #86efac;
       }
       .log-line.err {
-        color: var(--red);
-      }
-      #bar {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
-      #mic-btn {
-        width: 38px;
-        height: 38px;
-        border-radius: 50%;
-        border: 1px solid var(--border);
-        background: rgba(56, 189, 248, 0.14);
-        color: #fff;
-        font-size: 16px;
-        cursor: pointer;
-        flex: 0 0 auto;
-        transition: all 0.2s;
-      }
-      body[data-state="listening"] #mic-btn {
-        background: #ef4444;
-        border-color: #f87171;
-        box-shadow: 0 0 16px rgba(239, 68, 68, 0.75);
-      }
-      #chat-input {
-        flex: 1;
-        height: 38px;
-        padding: 0 14px;
-        border-radius: 10px;
-        border: 1px solid rgba(255, 255, 255, 0.14);
-        background: rgba(5, 9, 20, 0.78);
-        color: #fff;
-        font: inherit;
-        outline: none;
-        transition: border-color 0.2s;
-      }
-      #chat-input:focus {
-        border-color: var(--pink);
-      }
-      #send-btn {
-        height: 38px;
-        padding: 0 18px;
-        border-radius: 10px;
-        border: 0;
-        background: linear-gradient(135deg, #0284c7, #ec4899);
-        color: #fff;
-        font: 600 12px/1 "Segoe UI", sans-serif;
-        letter-spacing: 0.8px;
-        cursor: pointer;
+        color: #fca5a5;
       }
 
-      /* Confirm modal */
+      /* Confirm modal (preserved for desktop IPC) */
       #confirm {
         position: fixed;
         left: 50%;
         top: 50%;
         transform: translate(-50%, -50%);
-        width: min(440px, 90vw);
-        z-index: 20;
-        padding: 18px;
-        border-radius: 14px;
-        background: rgba(10, 16, 32, 0.98);
-        border: 1px solid var(--cyan);
-        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.8);
+        width: min(420px, 90vw);
+        z-index: 40;
+        padding: 20px;
+        border-radius: 16px;
+        background: var(--surface-elev);
+        border: 1px solid var(--border-strong);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.72);
       }
       #confirm-text {
         white-space: pre-line;
-        margin-bottom: 14px;
-        font-size: 13px;
+        margin-bottom: 16px;
+        font-size: 13.5px;
+        color: var(--text);
       }
       #allow,
       #deny {
         border: 0;
-        border-radius: 8px;
-        padding: 8px 16px;
-        font: 600 12px/1 "Segoe UI", sans-serif;
+        border-radius: 9px;
+        padding: 9px 16px;
+        font-size: 13px;
+        font-weight: 600;
         color: #fff;
         cursor: pointer;
         margin-right: 8px;
@@ -551,90 +771,145 @@
       #deny {
         background: #dc2626;
       }
+
+      @media (max-width: 960px) {
+        .workspace {
+          grid-template-columns: 1fr;
+          grid-template-rows: 54vh minmax(0, 1fr);
+        }
+        .side-panel {
+          border-left: 0;
+          border-top: 1px solid var(--border);
+        }
+        .clock {
+          display: none;
+        }
+        .stage-toolbar {
+          gap: 2px;
+        }
+        .stage-btn {
+          padding: 6px 9px;
+          font-size: 12px;
+        }
+      }
     </style>
   </head>
   <body data-state="idle">
     <div class="app">
       <header class="topbar">
-        <div class="brand">
-          <span class="dot"></span>
-          <span>MIRA // SOURAV'S AI</span>
-        </div>
-        <div class="top-controls">
+        <div class="brand">Mira</div>
+
+        <nav class="scene-nav" aria-label="Scene selector">
+          <button class="scene-btn active" type="button" data-scene="terrace">Terrace</button>
+          <button class="scene-btn" type="button" data-scene="garden">Garden</button>
+          <button class="scene-btn" type="button" data-scene="room">Room</button>
+        </nav>
+
+        <div class="top-actions">
           <span id="clock" class="clock"></span>
-          <button id="wake-btn" class="pill-btn active" type="button" title='Say "Mira" anytime to talk'>
-            WAKE "MIRA": ON
-          </button>
-          <button id="min-btn" class="win-btn" type="button" title="Minimize">─</button>
-          <button id="max-btn" class="win-btn" type="button" title="Maximize">□</button>
-          <button id="close-btn" class="win-btn close" type="button" title="Quit (Ctrl+Alt+Q)">×</button>
+          <button id="wake-btn" class="wake-btn active" type="button">Wake Word On</button>
         </div>
       </header>
 
-      <main class="main">
-        <aside class="panel">
-          <div class="panel-head">
-            <div class="panel-title">System Telemetry</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-head"><span>CPU LOAD</span><strong id="cpu-val">--%</strong></div>
-            <div class="bar-track"><div id="cpu-bar" class="bar-fill"></div></div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-head"><span>MEMORY</span><strong id="ram-val">--%</strong></div>
-            <div class="bar-track"><div id="ram-bar" class="bar-fill"></div></div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-head"><span>RAM USED</span><strong id="ram-gb">-- / -- GB</strong></div>
-            <div class="stat-head" style="margin-bottom: 0"><span>UPTIME</span><strong id="uptime-val">-- min</strong></div>
-          </div>
-
-          <div class="badges">
-            <div class="badge"><span>BRAIN</span><strong>GROQ+GEMINI</strong></div>
-            <div class="badge"><span>VOICE</span><strong>SWARA (IN)</strong></div>
-          </div>
-
-          <div class="panel-title" style="margin-bottom: 6px">Quick Commands</div>
-          <div class="quick-actions">
-            <button class="quick-btn" data-cmd="Notepad khol ke 'Hello Sourav!' likh do">📝 Notepad + Type</button>
-            <button class="quick-btn" data-cmd="YouTube par romantic Hindi songs play karo">▶ Play YouTube</button>
-            <button class="quick-btn" data-cmd="Meri screen dekh ke batao kya khula hai">👁 Inspect Screen</button>
-            <button class="quick-btn" data-cmd="Calculator open karo">🧮 Open Calculator</button>
-          </div>
-        </aside>
-
-        <section class="stage-wrap">
-          <div class="hud-ring"></div>
-          <div class="hud-ring-inner"></div>
+      <main class="workspace">
+        <section class="stage-wrap" id="stage-wrap" aria-label="Mira interactive stage">
           <canvas id="stage"></canvas>
-          <canvas id="viz" width="220" height="26"></canvas>
-          <div id="bubble"></div>
-          <div id="state-pill" class="state-pill">READY · SAY "MIRA" OR TYPE</div>
+          <div id="bubble" role="status" aria-live="polite"></div>
+
+          <div class="stage-bottom">
+            <div class="stage-toolbar" role="group" aria-label="Avatar actions">
+              <button id="act-wave" class="stage-btn" type="button">Wave</button>
+              <button id="act-walk" class="stage-btn" type="button">Walk</button>
+              <button id="act-shy" class="stage-btn" type="button">Blush</button>
+              <button id="act-vrm" class="stage-btn" type="button">Load VRM</button>
+              <input id="vrm-file" type="file" accept=".vrm" hidden />
+            </div>
+
+            <div class="stage-status">
+              <canvas id="viz" width="84" height="22"></canvas>
+              <span id="state-pill">Ready · Click ground to walk</span>
+            </div>
+          </div>
         </section>
 
-        <aside class="panel">
-          <div class="panel-head">
-            <div class="panel-title">Conversation</div>
-            <button id="clear-chat" class="mini-btn" type="button" title="Clear chat view">Clear</button>
+        <aside class="side-panel">
+          <div class="side-head">
+            <div class="side-tabs" role="tablist">
+              <button id="tab-chat" class="tab-btn active" type="button" role="tab" aria-selected="true">Chat</button>
+              <button id="tab-sys" class="tab-btn" type="button" role="tab" aria-selected="false">System</button>
+            </div>
+            <button id="clear-chat" class="quiet-btn" type="button">Clear</button>
           </div>
-          <div id="chat-log"></div>
+
+          <div id="pane-chat" class="tab-pane">
+            <div id="chat-log"></div>
+
+            <div class="starters" aria-label="Quick replies">
+              <button class="starter-btn" type="button" data-cmd="Hlo Mira">Hlo Mira</button>
+              <button class="starter-btn" type="button" data-cmd="Kya kar rahi ho?">Kya kar rahi ho?</button>
+              <button class="starter-btn" type="button" data-cmd="Garden chalo">Garden chalo</button>
+              <button class="starter-btn" type="button" data-cmd="Ek pyari shayari sunao">Shayari</button>
+            </div>
+
+            <div class="composer">
+              <form id="bar">
+                <button id="mic-btn" type="button" title="Speak (Ctrl+Space)" aria-label="Voice input">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="2" width="6" height="12" rx="3" />
+                    <path d="M5 10a7 7 0 0 0 14 0" />
+                    <line x1="12" y1="17" x2="12" y2="21" />
+                    <line x1="8" y1="21" x2="16" y2="21" />
+                  </svg>
+                </button>
+                <input
+                  id="chat-input"
+                  type="text"
+                  placeholder="Say something to Mira..."
+                  autocomplete="off"
+                />
+                <button id="stop-btn" type="button" disabled>Stop</button>
+                <button id="send-btn" type="submit">Send</button>
+              </form>
+            </div>
+          </div>
+
+          <div id="pane-sys" class="tab-pane sys-pane" hidden>
+            <div>
+              <div class="sys-group-title">Host Performance</div>
+              <div class="metric-row">
+                <div class="metric-head"><span>CPU Load</span><strong id="cpu-val">--%</strong></div>
+                <div class="bar-track"><div id="cpu-bar" class="bar-fill"></div></div>
+              </div>
+              <div class="metric-row">
+                <div class="metric-head"><span>Memory</span><strong id="ram-val">--%</strong></div>
+                <div class="bar-track"><div id="ram-bar" class="bar-fill"></div></div>
+              </div>
+              <div class="metric-head" style="margin-bottom: 4px">
+                <span>RAM Used</span><strong id="ram-gb">-- / -- GB</strong>
+              </div>
+              <div class="metric-head" style="margin-bottom: 0">
+                <span>Uptime</span><strong id="uptime-val">-- min</strong>
+              </div>
+            </div>
+
+            <div class="sys-meta">
+              Voice: <strong>hi-IN-SwaraNeural</strong> · edge-tts<br />
+              Scene: Click anywhere on the ground to walk Mira, or load any custom <strong>.vrm</strong> avatar.
+            </div>
+
+            <div class="log-section">
+              <div class="sys-group-title">Activity Log</div>
+              <div id="action-log"></div>
+            </div>
+          </div>
         </aside>
       </main>
-
-      <footer class="bottom">
-        <div id="action-log"></div>
-        <form id="bar">
-          <button id="mic-btn" type="button" title="Click or hold Ctrl+Space to talk">🎙</button>
-          <input id="chat-input" type="text" placeholder='Bolo "Mira..." ya yahan type karo (e.g. YouTube chalao, Notepad kholo)...' autocomplete="off" />
-          <button id="send-btn" type="submit">SEND</button>
-        </form>
-      </footer>
     </div>
 
     <div id="confirm" hidden>
       <div id="confirm-text"></div>
-      <button id="allow">Allow (Ctrl+Alt+Y)</button>
-      <button id="deny">Deny (Ctrl+Alt+N)</button>
+      <button id="allow" type="button">Allow</button>
+      <button id="deny" type="button">Deny</button>
     </div>
 
     <script type="module" src="./main.ts"></script>

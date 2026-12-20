@@ -1,5 +1,13 @@
-export type Mood = 'neutral' | 'happy' | 'thinking' | 'teasing';
+export type Mood = 'calm' | 'happy' | 'shy' | 'thinking';
 export type AssistantState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'acting' | 'speaking';
+
+export function normalizeMood(raw?: string | null): Mood {
+  const m = raw?.toLowerCase().trim();
+  if (m === 'happy') return 'happy';
+  if (m === 'shy' || m === 'teasing') return 'shy';
+  if (m === 'thinking') return 'thinking';
+  return 'calm';
+}
 
 export interface ConfirmRequest {
   id: string;
@@ -47,6 +55,7 @@ export interface MainToRendererEvents {
   'confirm:request': ConfirmRequest;
   'confirm:dismiss': { id: string };
   'overlay:mode': { clickThrough: boolean };
+  'stage:action': { scene?: 'terrace' | 'garden' | 'room'; pose?: 'wave' | 'walk' | 'shy' | 'calm'; walkTo?: number };
   'notice': { level: 'info' | 'error'; message: string };
 }
 
@@ -55,6 +64,7 @@ export interface RendererToMainEvents {
   'mic:audio': MicResult & { auto?: boolean };
   'mic:error': { message: string };
   'chat:send': { text: string };
+  'chat:stop': Record<string, never>;
   'mic:toggle': Record<string, never>;
   'ui:focus': { focusable: boolean };
   'ui:quit': Record<string, never>;

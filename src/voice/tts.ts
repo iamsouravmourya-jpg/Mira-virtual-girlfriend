@@ -13,21 +13,30 @@ export interface EdgeTtsConfig {
 }
 
 const DELTA: Record<Mood, { rate: number; pitch: number }> = {
-  neutral: { rate: -4, pitch: 3 },
+  calm: { rate: -4, pitch: 3 },
   happy: { rate: 0, pitch: 5 },
   thinking: { rate: -8, pitch: 1 },
-  teasing: { rate: -2, pitch: 6 },
+  shy: { rate: -5, pitch: 4 },
 };
 
-const pct = (n: number): string => `${n >= 0 ? '+' : ''}${Math.round(n)}%`;
-const hz = (n: number): string => `${n >= 0 ? '+' : ''}${Math.round(n)}Hz`;
+export const moodRate = (mood: Mood): string => {
+  const n = DELTA[mood].rate;
+  return `${n >= 0 ? '+' : ''}${Math.round(n)}%`;
+};
+
+export const moodPitch = (mood: Mood): string => {
+  const n = DELTA[mood].pitch;
+  return `${n >= 0 ? '+' : ''}${Math.round(n)}Hz`;
+};
 
 export function cleanSpeechText(raw: string): string {
   return raw
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]*)`/g, '$1')
     .replace(/https?:\/\/\S+|www\.\S+/gi, ' ')
+    .replace(/\[(happy|shy|thinking|calm|neutral|teasing)\]/gi, ' ')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE00}-\u{FE0F}\u200D]/gu, ' ')
-    .replace(/[`*_~>#]+/g, '')
+    .replace(/[*_~>#|]+/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -45,14 +54,14 @@ export class EdgeTts implements TtsProvider {
     const cleaned = cleanSpeechText(text);
     if (!cleaned) return new Uint8Array(0);
 
-    const d = DELTA[o.mood];
-    const rate = pct(d.rate);
-    const pitch = hz(d.pitch);
-
     const res = await fetch(this.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: cleaned, rate, pitch }),
+      body: JSON.stringify({
+        text: cleaned,
+        rate: moodRate(o.mood),
+        pitch: moodPitch(o.mood),
+      }),
       signal: o.signal,
     });
     if (!res.ok) {

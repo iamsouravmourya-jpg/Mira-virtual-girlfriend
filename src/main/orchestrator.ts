@@ -128,7 +128,7 @@ export class Orchestrator {
     this.active = null;
     this.d.gate.denyAll();
     this.d.win.send('audio:stop', { reason });
-    this.d.win.send('avatar:mood', { mood: 'neutral' });
+    this.d.win.send('avatar:mood', { mood: 'calm' });
     this.setPhase('idle');
   }
 
@@ -168,7 +168,7 @@ export class Orchestrator {
         ...this.d.toolDeps,
         confirm: {
           request: (r, s) => {
-            speech.say({ text: 'Ek second, screen par confirm kar do.', mood: 'neutral' });
+            speech.say({ text: 'Ek second, screen par confirm kar do.', mood: 'calm' });
             return this.d.gate.request(r, s);
           },
         },
@@ -180,7 +180,7 @@ export class Orchestrator {
       );
       this.d.win.send('transcript', {
         role: 'assistant',
-        text: reply.replace(/\[(neutral|happy|thinking|teasing)\]\s*/gi, ''),
+        text: reply.replace(/\[(happy|shy|thinking|calm|neutral|teasing)\]\s*/gi, ''),
       });
       this.d.extractor.enqueue({ user: userText, assistant: reply }); // async, never sees tool output
       this.conversationActiveUntil = Date.now() + 30_000;
@@ -194,7 +194,7 @@ export class Orchestrator {
     } finally {
       if (this.active === turn) {
         this.active = null;
-        this.d.win.send('avatar:mood', { mood: 'neutral' });
+        this.d.win.send('avatar:mood', { mood: 'calm' });
         this.setPhase('idle');
       }
     }
@@ -231,7 +231,7 @@ export class Orchestrator {
       }
       this.setPhase('thinking');
     }
-    speech.say({ text: 'Thoda complicated ho gaya, ek baar phir se bolo na.', mood: 'neutral' }); // round cap guard
+    speech.say({ text: 'Thoda complicated ho gaya, ek baar phir se bolo na.', mood: 'calm' }); // round cap guard
     return spoken;
   }
 

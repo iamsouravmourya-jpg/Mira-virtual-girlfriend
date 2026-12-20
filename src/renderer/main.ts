@@ -1,4 +1,5 @@
-import { AvatarStage } from './avatar';
+import './web-bridge';
+import { AvatarStage, type SceneName } from './avatar';
 import { AudioPlayer } from './audio';
 import { MicRecorder } from './mic';
 import type { AssistantState } from '../shared/ipc';
@@ -14,14 +15,14 @@ const mic = new MicRecorder();
 const player = new AudioPlayer(
   (mood) => stage.setMood(mood),
   (utteranceId) => {
-    stage.setMood('neutral');
+    stage.setMood('calm');
     stage.resetMouth();
-    setTimeout(() => mic.setPaused(false), 350); // echo guard cooldown before resuming VAD
+    window.setTimeout(() => mic.setPaused(false), 350);
     window.mira.send('audio:ended', { utteranceId });
   },
   () => stage.resetMouth(),
 );
-stage.attachAnalyser(player.analyser);
+player.setAnalyserListener((analyser) => stage.attachAnalyser(analyser));
 
 const viz = $<HTMLCanvasElement>('viz');
 const vctx = viz.getContext('2d');
@@ -29,15 +30,15 @@ const vbuf = new Uint8Array(64);
 const drawViz = (): void => {
   if (!vctx) return;
   vctx.clearRect(0, 0, viz.width, viz.height);
-  if (document.body.dataset.state !== 'speaking') return;
+  if (document.body.dataset.state !== 'speaking' || !player.analyser) return;
   player.analyser.getByteFrequencyData(vbuf);
-  const bars = 24;
+  const bars = 12;
   const gap = 3;
   const bw = (viz.width - gap * (bars - 1)) / bars;
   for (let i = 0; i < bars; i++) {
     const val = (vbuf[i + 2] ?? 0) / 255;
     const h = Math.max(3, val * viz.height);
-    vctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#f472b6';
+    vctx.fillStyle = i % 2 === 0 ? '#60a5fa' : '#f472b6';
     vctx.fillRect(i * (bw + gap), (viz.height - h) / 2, bw, h);
   }
 };
@@ -55,17 +56,53 @@ const actionLog = $('action-log');
 const statePill = $('state-pill');
 const wakeBtn = $('wake-btn');
 const clockEl = $('clock');
+const stopBtn = $<HTMLButtonElement>('stop-btn');
+const stageWrap = $('stage-wrap');
+const vrmInput = $<HTMLInputElement>('vrm-file');
+
+const tabChat = $('tab-chat');
+const tabSys = $('tab-sys');
+const paneChat = $('pane-chat');
+const paneSys = $('pane-sys');
+const clearBtn = $('clear-chat');
 
 let bubbleTimer = 0;
 let pending: string | null = null;
 let wakeEnabled = true;
 
+const setTab = (tab: 'chat' | 'sys'): void => {
+  const isChat = tab === 'chat';
+  tabChat.classList.toggle('active', isChat);
+  tabSys.classList.toggle('active', !isChat);
+  tabChat.setAttribute('aria-selected', String(isChat));
+  tabSys.setAttribute('aria-selected', String(!isChat));
+  paneChat.hidden = !isChat;
+  paneSys.hidden = isChat;
+  clearBtn.hidden = !isChat;
+};
+tabChat.onclick = (): void => setTab('chat');
+tabSys.onclick = (): void => setTab('sys');
+
+const syncSceneButtons = (scene: SceneName): void => {
+  document.querySelectorAll<HTMLButtonElement>('.scene-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.scene === scene);
+  });
+};
+stage.onSceneChange = syncSceneButtons;
+
+document.querySelectorAll<HTMLButtonElement>('.scene-btn').forEach((btn) => {
+  btn.onclick = (): void => {
+    const s = btn.dataset.scene as SceneName | undefined;
+    if (s) stage.setScene(s);
+  };
+});
+
 const appendLog = (text: string, ok?: boolean): void => {
   const line = document.createElement('div');
   line.className = `log-line${ok === true ? ' ok' : ok === false ? ' err' : ''}`;
-  line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+  line.textContent = `[${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}] ${text}`;
   actionLog.appendChild(line);
-  while (actionLog.childElementCount > 40) actionLog.firstElementChild?.remove();
+  while (actionLog.childElementCount > 60) actionLog.firstElementChild?.remove();
   actionLog.scrollTop = actionLog.scrollHeight;
 };
 
@@ -74,16 +111,16 @@ const appendChat = (role: 'user' | 'assistant', text: string): void => {
   div.className = `msg ${role}`;
   const meta = document.createElement('div');
   meta.className = 'meta';
-  const who = document.createElement('span');
-  who.textContent = role === 'user' ? 'SOURAV' : 'MIRA';
+  const who = document.createElement('strong');
+  who.textContent = role === 'user' ? 'Sourav' : 'Mira';
   const time = document.createElement('span');
   time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   meta.append(who, time);
-  const body = document.createElement('span');
+  const body = document.createElement('div');
   body.textContent = text;
   div.append(meta, body);
   chatLog.appendChild(div);
-  while (chatLog.childElementCount > 50) chatLog.firstElementChild?.remove();
+  while (chatLog.childElementCount > 60) chatLog.firstElementChild?.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
 };
 
@@ -96,24 +133,70 @@ const notice = (message: string): void => {
 };
 
 const STATE_LABELS: Record<AssistantState, string> = {
-  idle: 'READY · SAY "MIRA" OR TYPE',
-  listening: 'LISTENING...',
-  transcribing: 'UNDERSTANDING...',
-  thinking: 'THINKING...',
-  acting: 'EXECUTING ON SCREEN...',
-  speaking: 'SPEAKING...',
+  idle: 'Ready · Click ground to walk',
+  listening: 'Listening...',
+  transcribing: 'Understanding...',
+  thinking: 'Thinking...',
+  acting: 'Acting...',
+  speaking: 'Speaking...',
 };
+
+const unlockAudioOnce = (): void => {
+  player.unlock();
+};
+window.addEventListener('pointerdown', unlockAudioOnce, { once: true, passive: true });
+window.addEventListener('keydown', unlockAudioOnce, { once: true, passive: true });
 
 void stage
   .load('avatar.vrm')
-  .then(() => appendLog('Avatar loaded: Mira.vrm', true))
+  .then((mode) => {
+    if (mode === 'vrm') appendLog('Loaded 3D avatar: avatar.vrm', true);
+    else appendLog('Full-body scenic stage active (click ground to walk, or load any .vrm file)', true);
+  })
   .catch((e: unknown) => notice(`Avatar error: ${String(e)}`));
+
+const loadVrmFile = (file: File): void => {
+  if (!file.name.toLowerCase().endsWith('.vrm')) {
+    notice('Please choose a valid .vrm VRoid avatar file.');
+    return;
+  }
+  void stage
+    .loadFile(file)
+    .then(() => appendLog(`Loaded custom VRM: ${file.name}`, true))
+    .catch((err: unknown) => notice(`VRM load error: ${String(err)}`));
+};
+
+stageWrap.addEventListener('dragover', (e) => e.preventDefault());
+stageWrap.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const file = e.dataTransfer?.files?.[0];
+  if (file) loadVrmFile(file);
+});
+
+$('act-wave').onclick = (): void => {
+  stage.triggerWave();
+  appendLog('Mira waved hi');
+};
+$('act-walk').onclick = (): void => {
+  stage.walkTo();
+  appendLog('Mira is walking across the ground');
+};
+$('act-shy').onclick = (): void => {
+  stage.triggerShy();
+  appendLog('Mira blushed');
+};
+$('act-vrm').onclick = (): void => vrmInput.click();
+vrmInput.onchange = (): void => {
+  const file = vrmInput.files?.[0];
+  if (file) loadVrmFile(file);
+  vrmInput.value = '';
+};
 
 void mic
   .init()
   .then(() => {
     mic.setHandsFree(wakeEnabled, (result) => window.mira.send('mic:audio', result));
-    appendLog('Microphone ready (Wake word "Mira" active)', true);
+    appendLog('Microphone ready (wake word "Mira")', true);
   })
   .catch((e: unknown) => window.mira.send('mic:error', { message: `Microphone: ${String(e)}` }));
 
@@ -124,19 +207,33 @@ window.mira.on('mic:stop', ({ turnId }) => {
   });
 });
 window.mira.on('audio:chunk', (c) => {
+  player.unlock();
   mic.setPaused(true);
+  stage.setSpeaking(true);
   player.enqueue(c);
 });
 window.mira.on('audio:stop', () => {
   player.stop();
   mic.setPaused(false);
-  stage.setMood('neutral');
+  stage.resetMouth();
+  stage.setMood('calm');
 });
 window.mira.on('avatar:mood', ({ mood }) => stage.setMood(mood));
+window.mira.on('stage:action', (act) => {
+  if (act.scene) stage.setScene(act.scene);
+  if (act.pose === 'wave') stage.triggerWave();
+  else if (act.pose === 'shy') stage.triggerShy();
+  else if (act.pose === 'walk') stage.walkTo(act.walkTo);
+});
 window.mira.on('state:change', ({ state }) => {
   document.body.dataset.state = state;
   statePill.textContent = STATE_LABELS[state];
-  if (state === 'idle') mic.setPaused(false);
+  const busy = state === 'thinking' || state === 'speaking' || state === 'acting' || state === 'transcribing';
+  stopBtn.disabled = !busy;
+  if (state === 'idle') {
+    stage.resetMouth();
+    mic.setPaused(false);
+  }
 });
 window.mira.on('notice', (n) => notice(n.message));
 window.mira.on('action:log', (e) => appendLog(e.text, e.ok));
@@ -146,7 +243,7 @@ window.mira.on('transcript', ({ role, text }) => {
     bubble.textContent = text;
     bubble.classList.add('show');
     clearTimeout(bubbleTimer);
-    bubbleTimer = window.setTimeout(() => bubble.classList.remove('show'), 7000);
+    bubbleTimer = window.setTimeout(() => bubble.classList.remove('show'), 7500);
   }
 });
 window.mira.on('sys:stats', (s) => {
@@ -159,8 +256,7 @@ window.mira.on('sys:stats', (s) => {
 });
 window.mira.on('confirm:request', (r) => {
   pending = r.id;
-  cardText.textContent =
-    r.summary + (r.reason === 'untrusted_context' ? '\n(Screen/web content was involved, so I need your OK.)' : '');
+  cardText.textContent = r.summary;
   card.hidden = false;
 });
 window.mira.on('confirm:dismiss', ({ id }) => {
@@ -175,25 +271,34 @@ const answer = (approved: boolean): void => {
 };
 $('allow').onclick = (): void => answer(true);
 $('deny').onclick = (): void => answer(false);
-$('min-btn').onclick = (): void => window.mira.send('ui:minimize', {});
-$('max-btn').onclick = (): void => window.mira.send('ui:maximize', {});
-$('close-btn').onclick = (): void => window.mira.send('ui:quit', {});
-$('mic-btn').onclick = (): void => window.mira.send('mic:toggle', {});
-$('clear-chat').onclick = (): void => {
+
+$('mic-btn').onclick = (): void => {
+  player.unlock();
+  window.mira.send('mic:toggle', {});
+};
+stopBtn.onclick = (): void => {
+  player.stop();
+  stage.resetMouth();
+  stage.setMood('calm');
+  window.mira.send('chat:stop', {});
+};
+clearBtn.onclick = (): void => {
   chatLog.replaceChildren();
 };
-appendChat('assistant', 'Arey Sourav! Main aa gayi, batao kaise ho aur kya kar rahe ho?');
+
+appendChat('assistant', 'अरे Sourav! मैं आ गई, बताओ कैसे हो और क्या कर रहे हो?');
 
 wakeBtn.onclick = (): void => {
   wakeEnabled = !wakeEnabled;
   mic.setHandsFree(wakeEnabled);
   wakeBtn.classList.toggle('active', wakeEnabled);
-  wakeBtn.textContent = wakeEnabled ? 'WAKE "MIRA": ON' : 'WAKE "MIRA": OFF';
-  appendLog(wakeEnabled ? 'Hands-free wake word "Mira" enabled' : 'Hands-free wake word disabled (use Ctrl+Space or Mic)');
+  wakeBtn.textContent = wakeEnabled ? 'Wake Word On' : 'Wake Word Off';
+  appendLog(wakeEnabled ? 'Wake word "Mira" enabled' : 'Wake word disabled');
 };
 
-document.querySelectorAll<HTMLButtonElement>('.quick-btn').forEach((btn) => {
+document.querySelectorAll<HTMLButtonElement>('.starter-btn').forEach((btn) => {
   btn.onclick = (): void => {
+    player.unlock();
     const cmd = btn.dataset.cmd;
     if (cmd) window.mira.send('chat:send', { text: cmd });
   };
@@ -203,16 +308,26 @@ const chatForm = $<HTMLFormElement>('bar');
 const chatInput = $<HTMLInputElement>('chat-input');
 chatForm.addEventListener('submit', (e) => {
   e.preventDefault();
+  player.unlock();
   const text = chatInput.value.trim();
   if (!text) return;
   chatInput.value = '';
   window.mira.send('chat:send', { text });
 });
 
+window.addEventListener('keydown', (e) => {
+  if (e.ctrlKey && e.code === 'Space') {
+    e.preventDefault();
+    player.unlock();
+    window.mira.send('mic:toggle', {});
+  } else if (e.key === 'Escape') {
+    window.mira.send('chat:stop', {});
+  }
+});
+
 const updateClock = (): void => {
-  clockEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  clockEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
 updateClock();
-setInterval(updateClock, 1000);
-setInterval(() => window.mira.send('audio:level', { rms: 0 }), 1000 * 60);
+window.setInterval(updateClock, 1000 * 15);
 window.mira.send('ui:ready', {});
