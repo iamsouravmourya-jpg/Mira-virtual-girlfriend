@@ -126,17 +126,9 @@ def main() -> int:
             print("[mira] Building Mira...")
             subprocess.run([npm, "run", "build"], cwd=ROOT, check=True)
 
-        electron_exe = ROOT / "node_modules" / "electron" / "dist" / "electron.exe"
-        electron_bin = ROOT / "node_modules" / ".bin" / ("electron.cmd" if os.name == "nt" else "electron")
-        if os.name == "nt" and electron_exe.exists():
-            cmd = [str(electron_exe), "."]
-        elif electron_bin.exists():
-            cmd = [str(electron_bin), "."]
-        else:
-            cmd = [npm, "start"]
-        print("[mira] Launching Mira...")
+        print("[mira] Launching Mira server...")
         print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
-        proc = subprocess.Popen(cmd, cwd=ROOT)
+        proc = subprocess.Popen([npm, "start"], cwd=ROOT)
 
     try:
         return proc.wait()
