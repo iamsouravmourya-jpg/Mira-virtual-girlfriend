@@ -104,7 +104,11 @@ export function installWebBridge(): void {
     activeChatCtrl = ctrl;
 
     emit('transcript', { role: 'user', text });
-    setState('thinking');
+    const isTaskPrompt =
+      /\b(screen|whatsapp|chrome|window|windows|website|site|tab|tabs|clipboard|memory|scroll|youtube|gmail|open|check|read|reply|send|kholo|dekho|padho|bhejo|likho|band|batao)\b/i.test(
+        text,
+      );
+    setState(isTaskPrompt ? 'acting' : 'thinking');
     voiceQueue.begin(turnId, 'calm');
 
     const splitter = new SentenceSplitter();
@@ -170,7 +174,7 @@ export function installWebBridge(): void {
                   });
                 }
               } else if (eventName === 'error') {
-                throw new Error(String(data.message ?? 'LLM stream error'));
+                emit('notice', { level: 'error', message: String(data.message ?? 'LLM stream error') });
               }
               }
             }
@@ -224,7 +228,11 @@ export function installWebBridge(): void {
 
     if (browserListening && speechRecognition) {
       browserListening = false;
-      speechRecognition.stop();
+      try {
+        speechRecognition.stop();
+      } catch {
+        /* ignore stop errors when already ended */
+      }
       setState('idle');
       return;
     }
@@ -255,7 +263,16 @@ export function installWebBridge(): void {
       browserListening = false;
       if (state === 'listening') setState('idle');
     };
-    rec.start();
+    try {
+      rec.start();
+    } catch (err) {
+      browserListening = false;
+      emit('action:log', {
+        text: `Mic start failed: ${err instanceof Error ? err.message : String(err)}`,
+        ok: false,
+      });
+      setState('idle');
+    }
   };
 
   const micWireBytes = (m: MicWire): Uint8Array => {
@@ -301,12 +318,12 @@ export function installWebBridge(): void {
       const { text } = (await res.json()) as { text?: string };
       const cleaned = text?.trim() ?? '';
       if (!cleaned) {
-        emit('notice', { level: 'error', message: 'कुछ नहीं सुनाई दिया… दोबारा बोलो ना (empty transcript)' });
+        emit('notice', { level: 'error', message: 'Sir, आवाज़ साफ़ नहीं आई… कृपया एक बार फिर बोलिए (empty transcript)' });
         setState('idle');
         return;
       }
-      if (m.auto && !/\b(mira|meera|mera|miira)\b|मीरा/i.test(cleaned)) {
-        emit('action:log', { text: `Heard (ignored, say "Mira"): "${cleaned.slice(0, 60)}"` });
+      if (m.auto && !/\b(ammu|amu|amoo|ammo)\b|अम्मू|अमु/i.test(cleaned)) {
+        emit('action:log', { text: `Heard (ignored, say "Ammu"): "${cleaned.slice(0, 60)}"` });
         setState('idle');
         return;
       }
@@ -340,10 +357,15 @@ export function installWebBridge(): void {
       };
       sttConfigured = Boolean(data.sttConfigured);
       const raw = String(data.llmProvider ?? 'local').toLowerCase();
-      const label = raw.includes('gemini') ? 'Gemini' : raw.includes('groq') ? 'Groq' : 'Local';
-      emit('llm:provider', { label, chain: raw ? raw.split('+') : ['local'] });
+      const chainList = Array.isArray((data as { llmChain?: string[] }).llmChain)
+        ? ((data as { llmChain?: string[] }).llmChain as string[])
+        : raw.split('+');
+      const hasGemini = raw.includes('gemini') || chainList.includes('gemini');
+      const hasGroq = raw.includes('groq') || chainList.includes('groq');
+      const label = hasGemini && hasGroq ? 'Groq + Gemini' : hasGemini ? 'Gemini' : hasGroq ? 'Groq' : 'Local';
+      emit('llm:provider', { label, chain: chainList.length ? chainList : ['local'] });
       emit('action:log', {
-        text: `Ready · Voice: hi-IN-SwaraNeural (edge-tts) · Brain: ${label === 'Local' ? 'local Hinglish replies' : label}`,
+        text: `Ammu ready · Voice: hi-IN-SwaraNeural (edge-tts) · Brain: ${label === 'Local' ? 'local assistant replies' : label}`,
         ok: true,
       });
     } catch {

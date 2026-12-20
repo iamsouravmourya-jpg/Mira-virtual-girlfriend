@@ -17,7 +17,7 @@ const player = new AudioPlayer(
   (utteranceId) => {
     stage.setMood('calm');
     stage.resetMouth();
-    window.setTimeout(() => mic.setPaused(false), 350);
+    window.setTimeout(() => mic.setPaused(false), 650);
     window.mira.send('audio:ended', { utteranceId });
   },
   () => stage.resetMouth(),
@@ -38,7 +38,7 @@ const drawViz = (): void => {
   for (let i = 0; i < bars; i++) {
     const val = (vbuf[i + 2] ?? 0) / 255;
     const h = Math.max(3, val * viz.height);
-    vctx.fillStyle = i % 2 === 0 ? '#60a5fa' : '#f472b6';
+    vctx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#818cf8';
     vctx.fillRect(i * (bw + gap), (viz.height - h) / 2, bw, h);
   }
 };
@@ -120,7 +120,7 @@ const appendChat = (role: 'user' | 'assistant', text: string): void => {
   const meta = document.createElement('div');
   meta.className = 'meta';
   const who = document.createElement('strong');
-  who.textContent = role === 'user' ? 'Sourav' : 'Mira';
+  who.textContent = role === 'user' ? 'Sourav Sir' : 'Ammu';
   const time = document.createElement('span');
   time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   meta.append(who, time);
@@ -185,17 +185,21 @@ stageWrap.addEventListener('drop', (e) => {
   if (file) loadVrmFile(file);
 });
 
+$('act-task').onclick = (): void => {
+  stage.triggerTaskDemo('Scanning Screen...');
+  appendLog('Previewing holographic task HUD');
+};
 $('act-wave').onclick = (): void => {
   stage.triggerWave();
-  appendLog('Mira waved hi');
+  appendLog('Ammu waved');
 };
 $('act-walk').onclick = (): void => {
   stage.walkTo();
-  appendLog('Mira is walking across the ground');
+  appendLog('Ammu walked across the stage');
 };
 $('act-shy').onclick = (): void => {
   stage.triggerShy();
-  appendLog('Mira blushed');
+  appendLog('Ammu greeted politely');
 };
 $('act-vrm').onclick = (): void => vrmInput.click();
 vrmInput.onchange = (): void => {
@@ -209,7 +213,7 @@ void mic
   .then(() => {
     micInitError = null;
     mic.setHandsFree(wakeEnabled, (result) => window.mira.send('mic:audio', result));
-    appendLog('Microphone ready (wake word "Mira")', true);
+    appendLog('Microphone ready (wake word "Ammu")', true);
   })
   .catch((e: unknown) => {
     micInitError = `Microphone: ${String(e)}`;
@@ -255,10 +259,39 @@ window.mira.on('stage:action', (act) => {
   else if (act.pose === 'shy') stage.triggerShy();
   else if (act.pose === 'walk') stage.walkTo(act.walkTo);
 });
+const TOOL_HUD_LABELS: Record<string, string> = {
+  inspect_screen: 'Reading Screen...',
+  browser_list_tabs: 'Checking Tabs...',
+  browser_read_tab: 'Reading Tab...',
+  browser_read_site: 'Reading Website...',
+  open_website: 'Opening Website...',
+  whatsapp_send_reply: 'WhatsApp Reply...',
+  type_and_send: 'Typing Reply...',
+  type_text: 'Typing Text...',
+  scroll_screen: 'Scrolling Screen...',
+  list_open_windows: 'Scanning Windows...',
+  focus_window: 'Focusing Window...',
+  read_clipboard: 'Reading Clipboard...',
+  write_clipboard: 'Copying Text...',
+  search_memory: 'Checking Memory...',
+  remember_fact: 'Saving Memory...',
+  open_app: 'Opening App...',
+  click_element: 'Clicking Element...',
+  press_key: 'Pressing Key...',
+};
+
+const friendlyToolLabel = (logText: string): string | null => {
+  const m = logText.match(/^▶\s*([a-z0-9_]+)/i);
+  if (!m) return null;
+  const raw = m[1]!.toLowerCase();
+  return TOOL_HUD_LABELS[raw] ?? raw.replace(/_/g, ' ');
+};
+
 window.mira.on('state:change', ({ state }) => {
   document.body.dataset.state = state;
   stateText.textContent = STATE_LABELS[state];
   statePill.title = STATE_LABELS[state];
+  stage.setAssistantState(state);
   const busy = state === 'thinking' || state === 'speaking' || state === 'acting' || state === 'transcribing';
   stopBtn.disabled = !busy;
   if (state === 'idle') {
@@ -275,7 +308,15 @@ window.mira.on('overlay:mode', ({ clickThrough }) => {
   ctInd.textContent = clickThrough ? 'Click-Through: ON (Ctrl+Alt+M)' : 'Click-Through: OFF (Ctrl+Alt+M)';
 });
 window.mira.on('notice', (n) => notice(n.message));
-window.mira.on('action:log', (e) => appendLog(e.text, e.ok));
+window.mira.on('action:log', (e) => {
+  appendLog(e.text, e.ok);
+  const label = friendlyToolLabel(e.text);
+  if (label) {
+    stage.setAssistantState('acting', label);
+  } else if ((e.text.startsWith('✓') || e.text.startsWith('✗')) && typeof e.ok === 'boolean') {
+    stage.triggerTaskBurst(e.ok);
+  }
+});
 window.mira.on('transcript', ({ role, text }) => {
   appendChat(role, text);
   if (role === 'assistant') {
@@ -298,6 +339,7 @@ window.mira.on('confirm:request', (r) => {
   pending = r.id;
   cardText.textContent = r.summary;
   card.hidden = false;
+  stage.setAssistantState('acting', 'Awaiting Approval');
 });
 window.mira.on('confirm:dismiss', ({ id }) => {
   if (pending === id) {
@@ -326,14 +368,14 @@ clearBtn.onclick = (): void => {
   chatLog.replaceChildren();
 };
 
-appendChat('assistant', 'अरे Sourav! मैं आ गई, बताओ कैसे हो और क्या कर रहे हो?');
+appendChat('assistant', 'जी Sourav Sir! मैं Ammu हूँ, आपकी personal AI assistant। बताइए आज क्या काम करना है?');
 
 wakeBtn.onclick = (): void => {
   wakeEnabled = !wakeEnabled;
   mic.setHandsFree(wakeEnabled);
   wakeBtn.classList.toggle('active', wakeEnabled);
   wakeBtn.textContent = wakeEnabled ? 'Wake On' : 'Wake Off';
-  appendLog(wakeEnabled ? 'Wake word "Mira" enabled' : 'Wake word disabled');
+  appendLog(wakeEnabled ? 'Wake word "Ammu" enabled' : 'Wake word disabled');
 };
 
 panelBtn.onclick = (): void => {
@@ -349,11 +391,21 @@ maxBtn.onclick = (): void => {
   window.mira.send('ui:maximize', {});
 };
 
+let lastSend = { text: '', at: 0 };
+const sendUserText = (raw: string): void => {
+  const text = raw.trim();
+  if (!text) return;
+  const now = Date.now();
+  if (text.toLowerCase() === lastSend.text && now - lastSend.at < 700) return;
+  lastSend = { text: text.toLowerCase(), at: now };
+  window.mira.send('chat:send', { text });
+};
+
 document.querySelectorAll<HTMLButtonElement>('.starter-btn').forEach((btn) => {
   btn.onclick = (): void => {
     player.unlock();
     const cmd = btn.dataset.cmd;
-    if (cmd) window.mira.send('chat:send', { text: cmd });
+    if (cmd) sendUserText(cmd);
   };
 });
 
@@ -365,7 +417,7 @@ chatForm.addEventListener('submit', (e) => {
   const text = chatInput.value.trim();
   if (!text) return;
   chatInput.value = '';
-  window.mira.send('chat:send', { text });
+  sendUserText(text);
 });
 
 window.addEventListener('keydown', (e) => {

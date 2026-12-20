@@ -1,4 +1,4 @@
-import { shell } from 'electron';
+import { clipboard, shell } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { keyboard, Key, mouse, Button, Point } from '@nut-tree-fork/nut-js';
@@ -30,7 +30,14 @@ export class AppLauncher {
   private readonly entries: AppEntry[];
 
   constructor(overrideFile: string) {
-    const extra = existsSync(overrideFile) ? z.array(Entry).parse(JSON.parse(readFileSync(overrideFile, 'utf8'))) : [];
+    let extra: AppEntry[] = [];
+    if (existsSync(overrideFile)) {
+      try {
+        extra = z.array(Entry).parse(JSON.parse(readFileSync(overrideFile, 'utf8')));
+      } catch (err) {
+        console.warn(`[AppLauncher] Ignoring invalid allowlist (${overrideFile}):`, err instanceof Error ? err.message : String(err));
+      }
+    }
     const merged = new Map(DEFAULTS.map((e) => [e.id, e]));
     for (const e of extra) merged.set(e.id, e);
     this.entries = [...merged.values()];
@@ -120,7 +127,26 @@ export class InputDriver {
   }
 
   async typeText(text: string): Promise<void> {
+    // nut-js keyboard.type() drops Devanagari/emojis; paste via clipboard when non-ASCII or multi-line.
+    if (/[^\x20-\x7E]/.test(text)) {
+      const prev = clipboard.readText();
+      clipboard.writeText(text);
+      try {
+        await this.hotkey(['ctrl', 'v']);
+        await new Promise((r) => setTimeout(r, 260));
+      } finally {
+        if (clipboard.readText() === text) clipboard.writeText(prev);
+      }
+      return;
+    }
     await keyboard.type(text);
+  }
+
+  async typeAndSend(text: string): Promise<void> {
+    await this.typeText(text);
+    await new Promise((r) => setTimeout(r, 120));
+    await keyboard.pressKey(Key.Enter);
+    await keyboard.releaseKey(Key.Enter);
   }
 
   async hotkey(keys: string[]): Promise<void> {
@@ -143,5 +169,11 @@ export class InputDriver {
     const btn = button === 'left' ? Button.LEFT : Button.RIGHT;
     if (double) await mouse.doubleClick(btn);
     else await mouse.click(btn);
+  }
+
+  async scroll(direction: 'up' | 'down', amount = 4): Promise<void> {
+    const steps = Math.max(1, Math.min(20, Math.round(amount))) * 120;
+    if (direction === 'up') await mouse.scrollUp(steps);
+    else await mouse.scrollDown(steps);
   }
 }

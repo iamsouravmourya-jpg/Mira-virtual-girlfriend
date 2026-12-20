@@ -3,28 +3,28 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Mira virtual companion with animated scenic stage, VRM 3D avatar support, real-time lip-sync, voice interaction, and memory." />
-    <meta property="og:title" content="Mira" />
-    <meta property="og:description" content="Mira virtual companion with animated scenic stage, VRM 3D avatar support, real-time lip-sync, voice interaction, and memory." />
-    <title>Mira</title>
+    <meta name="description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
+    <meta property="og:title" content="Ammu — Personal AI Assistant" />
+    <meta property="og:description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
+    <title>Ammu</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <style>
       :root {
-        --bg: #070a12;
-        --text: #f4f6fb;
-        --text-soft: #c3cce0;
-        --muted: #8b96ad;
-        --accent: #f472b6;
-        --accent-2: #60a5fa;
-        --green: #4ade80;
+        --bg: #05080f;
+        --text: #f8fafc;
+        --text-soft: #cbd5e1;
+        --muted: #8b9ab2;
+        --accent: #38bdf8;
+        --accent-2: #818cf8;
+        --green: #34d399;
         --red: #f87171;
-        --glass: rgba(12, 16, 28, 0.58);
-        --glass-strong: rgba(15, 20, 34, 0.82);
-        --border: rgba(255, 255, 255, 0.13);
-        --border-strong: rgba(255, 255, 255, 0.22);
-        --radius: 18px;
+        --glass: rgba(8, 13, 24, 0.72);
+        --glass-strong: rgba(11, 17, 30, 0.88);
+        --border: rgba(148, 163, 184, 0.16);
+        --border-strong: rgba(148, 163, 184, 0.28);
+        --radius: 16px;
       }
 
       * {
@@ -79,7 +79,9 @@
         position: fixed;
         inset: 0;
         overflow: hidden;
-        background: radial-gradient(120% 90% at 50% 8%, rgba(28, 34, 56, 0.55) 0%, rgba(7, 10, 18, 0.92) 62%, #05070d 100%);
+        background:
+          radial-gradient(120% 90% at 50% 8%, rgba(28, 34, 56, 0.72) 0%, rgba(7, 10, 18, 0.96) 62%, #05070d 100%),
+          #05080f;
         pointer-events: none; /* empty space never blocks the desktop while click-through is on */
       }
       body[data-vrm="on"] .stage-wrap {
@@ -99,8 +101,9 @@
         position: absolute;
         inset: 0;
         overflow: hidden;
+        background: #05080f;
         cursor: pointer;
-        pointer-events: auto; /* ground clicks walk Mira */
+        pointer-events: auto; /* ground clicks walk Ammu */
       }
 
       .scenic-bg {
@@ -243,24 +246,30 @@
       .brand {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
         font-size: 16px;
         font-weight: 700;
         letter-spacing: -0.02em;
         white-space: nowrap;
+        color: #f8fafc;
       }
-      .brand .dot {
-        width: 9px;
-        height: 9px;
-        border-radius: 50%;
+      .brand-mark {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
         background: linear-gradient(135deg, var(--accent), var(--accent-2));
-        box-shadow: 0 0 12px rgba(244, 114, 182, 0.8);
+        color: #05080f;
+        display: inline-grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
       }
 
       .top-cluster {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
         min-width: 0;
         flex-wrap: nowrap;
         overflow: hidden;
@@ -270,29 +279,28 @@
         display: inline-flex;
         align-items: center;
         gap: 7px;
-        padding: 6px 12px;
-        border-radius: 999px;
-        border: 1px solid var(--border-strong);
-        background: rgba(255, 255, 255, 0.05);
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: rgba(15, 23, 42, 0.45);
         color: var(--text-soft);
-        font-size: 12.5px;
-        font-weight: 600;
+        font-size: 12px;
+        font-weight: 500;
         white-space: nowrap;
       }
       .pill .dot {
-        width: 7px;
-        height: 7px;
+        width: 6px;
+        height: 6px;
         border-radius: 50%;
         background: var(--green);
-        box-shadow: 0 0 10px rgba(74, 222, 128, 0.8);
       }
-      body[data-state="listening"] #state-pill .dot { background: var(--red); box-shadow: 0 0 10px rgba(248, 113, 113, 0.9); }
+      body[data-state="listening"] #state-pill .dot { background: var(--red); }
       body[data-state="thinking"] #state-pill .dot,
       body[data-state="transcribing"] #state-pill .dot,
-      body[data-state="acting"] #state-pill .dot { background: var(--accent-2); box-shadow: 0 0 10px rgba(96, 165, 250, 0.9); }
-      body[data-state="speaking"] #state-pill .dot { background: var(--accent); box-shadow: 0 0 10px rgba(244, 114, 182, 0.9); }
+      body[data-state="acting"] #state-pill .dot { background: var(--accent-2); }
+      body[data-state="speaking"] #state-pill .dot { background: var(--accent); }
 
-      #llm-badge { color: #dbe6ff; border-color: rgba(96, 165, 250, 0.4); background: rgba(96, 165, 250, 0.12); }
+      #llm-badge { color: #bae6fd; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.1); }
       #ct-ind { color: var(--muted); }
       body[data-ct="on"] #ct-ind {
         color: #fde68a;
@@ -466,7 +474,7 @@
         padding: 0 18px;
         border-radius: 12px;
         border: 0;
-        background: linear-gradient(135deg, #ec4899, #6366f1);
+        background: linear-gradient(135deg, #0ea5e9, #4f46e5);
         color: #fff;
         font-size: 13px;
         font-weight: 600;
@@ -592,16 +600,16 @@
       }
       .msg.user {
         align-self: flex-end;
-        background: rgba(96, 165, 250, 0.16);
-        border: 1px solid rgba(96, 165, 250, 0.28);
-        color: #eff6ff;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        color: #f0f9ff;
         border-bottom-right-radius: 4px;
       }
       .msg.assistant {
         align-self: flex-start;
-        background: rgba(244, 114, 182, 0.12);
-        border: 1px solid rgba(244, 114, 182, 0.24);
-        color: #fdf2f8;
+        background: rgba(99, 102, 241, 0.14);
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        color: #eef2ff;
         border-bottom-left-radius: 4px;
       }
       .msg .meta {
@@ -753,13 +761,13 @@
     </style>
   </head>
   <body data-state="idle" data-ct="off" data-vrm="off">
-    <div class="stage-wrap" id="stage-wrap" aria-label="Mira interactive stage">
+    <div class="stage-wrap" id="stage-wrap" aria-label="Ammu interactive assistant stage">
       <canvas id="stage"></canvas>
     </div>
 
     <header class="topbar glass" id="topbar" data-interactive>
       <div class="top-cluster">
-        <div class="brand"><span class="dot"></span>Mira</div>
+        <div class="brand"><span class="brand-mark" aria-hidden="true">A</span>Ammu</div>
         <nav class="scene-nav" aria-label="Scene selector">
           <button class="scene-btn active" type="button" data-scene="terrace">Terrace</button>
           <button class="scene-btn" type="button" data-scene="garden">Garden</button>
@@ -777,7 +785,7 @@
         <span id="ct-ind" class="pill" title="Ctrl+Alt+M toggles click-through">Click-Through: OFF (Ctrl+Alt+M)</span>
         <span id="clock" class="clock"></span>
         <button id="wake-btn" class="ghost-btn active" type="button">Wake On</button>
-        <button id="panel-btn" class="ghost-btn" type="button" title="Chat history & system">☰ Panel</button>
+        <button id="panel-btn" class="ghost-btn" type="button" title="Chat history & system">Panel</button>
         <button id="min-btn" class="ghost-btn" type="button" title="Minimize">−</button>
         <button id="max-btn" class="ghost-btn" type="button" title="Maximize">⛶</button>
       </div>
@@ -796,21 +804,23 @@
 
       <div id="pane-chat" class="tab-pane">
         <div id="chat-log"></div>
-        <div class="starters" aria-label="Quick replies">
-          <button class="starter-btn" type="button" data-cmd="Hlo Mira">Hlo Mira</button>
-          <button class="starter-btn" type="button" data-cmd="Kya kar rahi ho?">Kya kar rahi ho?</button>
-          <button class="starter-btn" type="button" data-cmd="Garden chalo">Garden chalo</button>
-          <button class="starter-btn" type="button" data-cmd="Ek pyari shayari sunao">Shayari</button>
+        <div class="starters" aria-label="Quick commands">
+          <button class="starter-btn" type="button" data-cmd="Hello Ammu">Hello Ammu</button>
+          <button class="starter-btn" type="button" data-cmd="Meri screen dekho aur batao kya open hai">Screen Check</button>
+          <button class="starter-btn" type="button" data-cmd="Chrome mein WhatsApp check karo koi message aaya hai kya">WhatsApp Check</button>
+          <button class="starter-btn" type="button" data-cmd="Open windows list karo">Open Windows</button>
+          <button class="starter-btn" type="button" data-cmd="Room scene lagao">Room Scene</button>
         </div>
       </div>
 
       <div id="pane-sys" class="tab-pane sys-pane" hidden>
         <div>
-          <div class="sys-group-title">Avatar Actions</div>
+          <div class="sys-group-title">Assistant Actions</div>
           <div class="stage-actions-row" role="group" aria-label="Avatar actions">
+            <button id="act-task" class="stage-btn" type="button">Task FX</button>
             <button id="act-wave" class="stage-btn" type="button">Wave</button>
             <button id="act-walk" class="stage-btn" type="button">Walk</button>
-            <button id="act-shy" class="stage-btn" type="button">Blush</button>
+            <button id="act-shy" class="stage-btn" type="button">Greet</button>
             <button id="act-vrm" class="stage-btn" type="button">Load VRM</button>
             <input id="vrm-file" type="file" accept=".vrm" hidden />
           </div>
@@ -829,8 +839,10 @@
         </div>
 
         <div class="sys-meta">
+          Assistant: <strong>Ammu</strong> (for Sourav Sir)<br />
           Voice: <strong>hi-IN-SwaraNeural</strong> · edge-tts<br />
-          Scene: click the ground to walk Mira, or load any custom <strong>.vrm</strong> avatar.
+          Desktop: Screen vision, Chrome tabs, WhatsApp read/reply, and website navigation.<br />
+          Avatar: click the floor to walk Ammu, or drop any <strong>.vrm</strong> file.
         </div>
 
         <div class="log-section">
@@ -850,11 +862,11 @@
             <line x1="8" y1="21" x2="16" y2="21" />
           </svg>
         </button>
-        <input id="chat-input" type="text" placeholder="Say something to Mira..." autocomplete="off" />
+        <input id="chat-input" type="text" placeholder="Ask Ammu, Sir... (e.g. screen dekho, WhatsApp msg padho, website kholo)" autocomplete="off" />
         <button id="stop-btn" type="button" disabled>Stop</button>
         <button id="send-btn" type="submit">Send</button>
       </div>
-      <div class="dock-hint"><kbd>Ctrl+Space</kbd> talk · <kbd>Esc</kbd> stop · <kbd>Ctrl+Alt+M</kbd> click-through</div>
+      <div class="dock-hint"><kbd>Ctrl+Space</kbd> talk · <kbd>Esc</kbd> stop · <kbd>Ctrl+Alt+M</kbd> click-through · Wake word: "Ammu"</div>
     </form>
 
     <div id="confirm" class="glass modal" hidden data-interactive>

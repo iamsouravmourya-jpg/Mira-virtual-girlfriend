@@ -82,6 +82,20 @@ export class OverlayWindow {
     session.defaultSession.setPermissionCheckHandler((wc, perm) =>
       perm === 'media' && ((wc ?? this.win.webContents) === this.win.webContents || isOurRenderer(urlOf(wc))),
     );
+    const fallbackFile = path.resolve(__dirname, '..', 'renderer', 'index.html');
+    let triedFileFallback = false;
+    this.win.webContents.on('did-fail-load', (_ev, errorCode, errorDesc, validatedUrl, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return; // -3 = benign abort
+      console.warn(`[ammu] Renderer failed to load (${errorCode} ${errorDesc}) for ${validatedUrl}`);
+      if (!triedFileFallback && validatedUrl.startsWith('http')) {
+        triedFileFallback = true;
+        void this.win.loadFile(fallbackFile);
+      }
+    });
+    this.win.webContents.on('render-process-gone', (_ev, details) => {
+      console.error(`[ammu] Renderer process exited (${details.reason}).`);
+    });
+
     this.win.once('ready-to-show', () => this.win.show());
     this.apply();
 
@@ -89,6 +103,7 @@ export class OverlayWindow {
     if (entry.kind === 'url') {
       void this.win.loadURL(entry.value);
     } else {
+      triedFileFallback = true;
       void this.win.loadFile(entry.value);
     }
   }

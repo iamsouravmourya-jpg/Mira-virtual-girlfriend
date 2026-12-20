@@ -124,7 +124,9 @@ export class GeminiProvider implements LlmProvider {
           : {}),
         generationConfig: {
           temperature: req.temperature ?? 0.8,
-          ...(this.c.thinkingBudget !== undefined ? { thinkingConfig: { thinkingBudget: this.c.thinkingBudget } } : {}),
+          ...(this.c.thinkingBudget !== undefined && !/^gemini-3/i.test(this.c.model)
+            ? { thinkingConfig: { thinkingBudget: this.c.thinkingBudget } }
+            : {}),
         },
       },
       req.signal,
@@ -161,7 +163,12 @@ export class GeminiProvider implements LlmProvider {
     );
     const body = (await res.json().catch(() => null)) as GResponse | null;
     if (body?.error) throw new Error(`gemini error ${body.error.status ?? ''}: ${body.error.message ?? 'unknown'}`);
-    return body?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') || '{}';
+    return (
+      body?.candidates?.[0]?.content?.parts
+        ?.filter((p) => !p.thought)
+        .map((p) => p.text ?? '')
+        .join('') || '{}'
+    );
   }
 
   completeJson(r: { system: string; user: string; signal: AbortSignal }): Promise<string> {

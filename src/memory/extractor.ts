@@ -74,11 +74,27 @@ export class MemoryExtractor {
         signal: ctrl.signal,
         user: `KNOWN MEMORIES:\n${known}\n\nUSER SAID:\n${job.user}\n\nASSISTANT REPLIED:\n${job.assistant}`,
       });
-      const parsed = Out.parse(JSON.parse(raw.replace(/^```(?:json)?|```$/gim, '').trim()));
+      const cleaned = raw.replace(/^```(?:json)?|```$/gim, '').trim();
+      const sIdx = cleaned.indexOf('{');
+      const eIdx = cleaned.lastIndexOf('}');
+      const jsonText = sIdx >= 0 && eIdx > sIdx ? cleaned.slice(sIdx, eIdx + 1) : cleaned;
+      const parsed = Out.parse(JSON.parse(jsonText));
       for (const f of parsed.facts) {
-        if (f.confidence >= 0.6) this.store.upsert(f);
+        if (f.confidence >= 0.6) {
+          try {
+            this.store.upsert(f);
+          } catch (err) {
+            this.log(`extractor skipped fact (${f.key}): ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
       }
-      if (parsed.episode) this.store.addEpisode(parsed.episode);
+      if (parsed.episode) {
+        try {
+          this.store.addEpisode(parsed.episode);
+        } catch (err) {
+          this.log(`extractor skipped episode: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
     } finally {
       clearTimeout(timer);
     }

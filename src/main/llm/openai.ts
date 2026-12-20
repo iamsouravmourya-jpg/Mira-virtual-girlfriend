@@ -57,7 +57,7 @@ export class OpenAiCompatProvider implements LlmProvider {
   }
 
   private async post(body: unknown, signal: AbortSignal): Promise<Response> {
-    const res = await fetch(`${this.c.baseUrl}/chat/completions`, {
+    const res = await fetch(`${this.c.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
       method: 'POST',
       headers: this.headers(),
       body: JSON.stringify(body),

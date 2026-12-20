@@ -102,7 +102,7 @@ export class AudioPlayer {
         }
         const bytes = toAudioBytes(c.data);
         if (!bytes) {
-          console.warn('[mira] audio chunk arrived empty/undecodable; skipping seq', c.seq);
+          console.warn('[ammu] audio chunk arrived empty/undecodable; skipping seq', c.seq);
           return;
         }
         const ab = bytes.buffer.slice(
@@ -134,41 +134,54 @@ export class AudioPlayer {
             }
           };
         } catch (e) {
-          console.warn('[mira] audio decode failed, using <audio> fallback:', e);
-          await this.playFallback(bytes, gen);
+          console.warn('[ammu] audio decode failed, using <audio> fallback:', e);
+          await this.playFallback(bytes, gen, c.mood);
         }
       })
       .catch((e: unknown) => {
-        console.warn('[mira] audio playback failed:', e);
+        console.warn('[ammu] audio playback failed:', e);
         this.onResetMouth?.();
       });
   }
 
   /** HTMLAudioElement fallback for chunks decodeAudioData rejects; still keeps queue order + ended signal. */
-  private playFallback(bytes: Uint8Array, gen: number): Promise<void> {
+  private playFallback(bytes: Uint8Array, gen: number, mood: Mood): Promise<void> {
     return new Promise((resolve) => {
-      try {
-        const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/mpeg' }));
-        const el = new Audio(url);
-        this.fallbacks.add(el);
-        const done = (): void => {
+      let settled = false;
+      let timer = 0;
+      let url = '';
+      let el: HTMLAudioElement | null = null;
+      const done = (): void => {
+        if (settled) return;
+        settled = true;
+        if (timer) window.clearTimeout(timer);
+        if (el) {
           this.fallbacks.delete(el);
-          URL.revokeObjectURL(url);
-          if (gen === this.gen && this.sources.size === 0 && this.fallbacks.size === 0) {
-            this.onResetMouth?.();
-          }
-          resolve();
-        };
+          el.onended = null;
+          el.onerror = null;
+          el.src = '';
+        }
+        if (url) URL.revokeObjectURL(url);
+        if (gen === this.gen && this.sources.size === 0 && this.fallbacks.size === 0) {
+          this.onResetMouth?.();
+        }
+        resolve();
+      };
+      try {
+        url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/mpeg' }));
+        el = new Audio(url);
+        this.fallbacks.add(el);
         el.onended = done;
         el.onerror = done;
+        timer = window.setTimeout(done, 30_000);
         void el
           .play()
           .then(() => {
-            this.moods.push({ at: performance.now() / 1000, mood: 'calm' });
+            if (gen === this.gen) this.onMood(mood);
           })
           .catch(done);
       } catch {
-        resolve();
+        done();
       }
     });
   }
@@ -200,6 +213,7 @@ export class AudioPlayer {
         el.pause();
         el.onended = null;
         el.onerror = null;
+        el.src = '';
       } catch {
         /* already stopped */
       }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, type VRM } from '@pixiv/three-vrm';
-import type { Mood } from '../shared/ipc';
+import type { AssistantState, Mood } from '../shared/ipc';
 
 export type SceneName = 'terrace' | 'garden' | 'room';
 type SpriteKey = 'base' | 'talk' | 'blink' | 'happy' | 'shy' | 'step';
@@ -49,46 +49,54 @@ const randomBlinkDelay = (): number => 2.5 + Math.random() * 3.0;
  * applying smooth edge feathering and green spill suppression so hair/edges have zero halo.
  */
 async function chromaKeyToObjectUrl(url: string): Promise<string> {
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  await new Promise<void>((resolve, reject) => {
-    img.onload = () => resolve();
-    img.onerror = () => reject(new Error(`Failed to load ${url}`));
-    img.src = url;
-  });
-
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return url;
-
-  ctx.drawImage(img, 0, 0);
-  const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  const d = frame.data;
-
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i] ?? 0;
-    const g = d[i + 1] ?? 0;
-    const b = d[i + 2] ?? 0;
-    const maxRb = Math.max(r, b);
-    const excess = g - maxRb;
-
-    if (excess > 72 && g > 105) {
-      d[i + 3] = 0;
-    } else if (excess > 18 && g > 68) {
-      const t = clamp((excess - 18) / (72 - 18), 0, 1);
-      d[i + 3] = Math.round((1 - t * t) * 255);
-      // Despill residual green tint on anti-aliased edge pixels.
-      d[i + 1] = Math.min(g, Math.round(maxRb * 1.03 + 6));
-    } else if (excess > 6 && g > 90 && r < 140 && b < 140) {
-      d[i + 1] = Math.round(maxRb + 4);
+  try {
+    const img = new Image();
+    // Never set crossOrigin='anonymous' on file:// or same-origin relative URLs — Electron file:// blocks it.
+    if (/^https?:\/\//i.test(url) && !url.startsWith(window.location.origin)) {
+      img.crossOrigin = 'anonymous';
     }
-  }
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error(`Failed to load ${url}`));
+      img.src = url;
+    });
 
-  ctx.putImageData(frame, 0, 0);
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
-  return blob ? URL.createObjectURL(blob) : url;
+    const canvas = document.createElement('canvas');
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return url;
+
+    ctx.drawImage(img, 0, 0);
+    const frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const d = frame.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i] ?? 0;
+      const g = d[i + 1] ?? 0;
+      const b = d[i + 2] ?? 0;
+      const maxRb = Math.max(r, b);
+      const excess = g - maxRb;
+
+      if (excess > 72 && g > 105) {
+        d[i + 3] = 0;
+      } else if (excess > 18 && g > 68) {
+        const t = clamp((excess - 18) / (72 - 18), 0, 1);
+        d[i + 3] = Math.round((1 - t * t) * 255);
+        // Despill residual green tint on anti-aliased edge pixels.
+        d[i + 1] = Math.min(g, Math.round(maxRb * 1.03 + 6));
+      } else if (excess > 6 && g > 90 && r < 140 && b < 140) {
+        d[i + 1] = Math.round(maxRb + 4);
+      }
+    }
+
+    ctx.putImageData(frame, 0, 0);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    return blob ? URL.createObjectURL(blob) : url;
+  } catch {
+    // Graceful fallback (e.g. file:// tainted canvas) so the scenic stage still renders reliably.
+    return url;
+  }
 }
 
 interface Particle {
@@ -162,6 +170,17 @@ export class AvatarStage {
   private hipsBaseY = 0;
   private hasOuExpression = true;
   private vrmFrame: { centerY: number; height: number; width: number } | null = null;
+  private assistantState: AssistantState = 'idle';
+  private taskLabel = '';
+  private hudIntensity = 0;
+  private gestureIntensity = 0;
+  private demoTaskUntil = 0;
+  private demoBurstFired = false;
+  private burst: { ok: boolean; startedAt: number } | null = null;
+  private readonly reducedMotion =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      : false;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
@@ -211,6 +230,45 @@ export class AvatarStage {
 
   resetMouth(): void {
     this.mouthTargetZero = true;
+  }
+
+  setAssistantState(state: AssistantState, label?: string): void {
+    this.assistantState = state;
+    if (typeof label === 'string') {
+      this.taskLabel = label.trim().slice(0, 34);
+    } else if (state === 'thinking') {
+      this.taskLabel = this.taskLabel || 'Processing...';
+    } else if (state === 'transcribing') {
+      this.taskLabel = 'Understanding Voice...';
+    } else if (state === 'acting') {
+      this.taskLabel = this.taskLabel || 'Executing Task...';
+    } else if (state === 'idle') {
+      if (this.clock.elapsedTime >= this.demoTaskUntil) {
+        this.taskLabel = '';
+      }
+    }
+    if (state === 'acting' && this.scenic) {
+      this.scenic.nextStroll = Math.max(this.scenic.nextStroll, this.clock.elapsedTime + 7);
+    }
+  }
+
+  triggerTaskBurst(ok: boolean): void {
+    this.burst = { ok, startedAt: this.clock.elapsedTime };
+  }
+
+  triggerTaskDemo(label = 'Scanning Screen...'): void {
+    const now = this.clock.elapsedTime;
+    this.demoTaskUntil = now + 4.4;
+    this.demoBurstFired = false;
+    this.taskLabel = label.trim().slice(0, 34);
+    if (this.scenic) {
+      // Gently center Ammu so the goggles, console, and hand arcs are framed cleanly.
+      if (Math.abs(this.scenic.posX - 0.5) > 0.14) {
+        this.scenic.targetX = 0.5;
+        this.scenic.facing = this.scenic.targetX >= this.scenic.posX ? 1 : -1;
+      }
+      this.scenic.nextStroll = Math.max(this.scenic.nextStroll, now + 8);
+    }
   }
 
   setScene(name: SceneName): void {
@@ -399,6 +457,12 @@ export class AvatarStage {
     const spriteBox = document.createElement('div');
     spriteBox.className = 'mira-sprite-box';
 
+    actor.appendChild(spriteBox);
+    // Mount the scenic background immediately so the window is never transparent while sprites decode.
+    root.append(bgImg, bgFade, vignette, ripple, shadow, actor, fxCanvas);
+    host.prepend(root);
+    this.canvas.style.opacity = '0';
+
     const keys: SpriteKey[] = ['base', 'talk', 'blink', 'happy', 'shy', 'step'];
     const objectUrls: string[] = [];
     const frames = {} as Record<SpriteKey, HTMLImageElement>;
@@ -406,10 +470,10 @@ export class AvatarStage {
     await Promise.all(
       keys.map(async (k, idx) => {
         const cleanUrl = await chromaKeyToObjectUrl(SPRITE_URLS[k]);
-        objectUrls.push(cleanUrl);
+        if (cleanUrl.startsWith('blob:')) objectUrls.push(cleanUrl);
         const img = document.createElement('img');
         img.src = cleanUrl;
-        img.alt = k === 'base' ? 'Mira' : '';
+        img.alt = k === 'base' ? 'Ammu' : '';
         img.className = 'mira-sprite';
         img.style.zIndex = String(idx + 1);
         img.style.opacity = k === 'base' ? '1' : '0';
@@ -418,11 +482,6 @@ export class AvatarStage {
         frames[k] = img;
       }),
     );
-
-    actor.appendChild(spriteBox);
-    root.append(bgImg, bgFade, vignette, ripple, shadow, actor, fxCanvas);
-    host.prepend(root);
-    this.canvas.style.opacity = '0';
 
     // Click anywhere on the scenic floor to make Mira walk there smoothly!
     root.addEventListener('click', (e) => {
@@ -467,8 +526,14 @@ export class AvatarStage {
   private resizeFx(rig: ScenicRig): void {
     const w = Math.max(1, rig.root.clientWidth);
     const h = Math.max(1, rig.root.clientHeight);
-    rig.fxCanvas.width = w;
-    rig.fxCanvas.height = h;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    rig.fxCanvas.width = Math.round(w * dpr);
+    rig.fxCanvas.height = Math.round(h * dpr);
+    rig.fxCanvas.style.width = `${w}px`;
+    rig.fxCanvas.style.height = `${h}px`;
+    if (rig.fxCtx) {
+      rig.fxCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
   }
 
   private initParticles(rig: ScenicRig, scene: SceneName): void {
@@ -624,7 +689,7 @@ export class AvatarStage {
       s.walkCycle = 0;
     }
 
-    // Subtle background parallax matching pointer and Mira's position.
+    // Subtle background parallax matching pointer and Ammu's position.
     const bgShiftX = (0.5 - s.posX) * 18 - this.cur.lookX * 26;
     const bgShiftY = -this.cur.lookY * 14;
     s.bgImg.style.transform = `translate3d(${bgShiftX.toFixed(1)}px, ${bgShiftY.toFixed(1)}px, 0) scale(1.06)`;
@@ -674,13 +739,14 @@ export class AvatarStage {
     });
 
     this.drawParticles(s, dt, t);
+    this.drawHudOverlay(s, dt, t);
   }
 
   private drawParticles(s: ScenicRig, dt: number, t: number): void {
     const ctx = s.fxCtx;
     if (!ctx) return;
-    const w = s.fxCanvas.width;
-    const h = s.fxCanvas.height;
+    const w = Math.max(1, s.root.clientWidth);
+    const h = Math.max(1, s.root.clientHeight);
     ctx.clearRect(0, 0, w, h);
 
     const isGarden = this.currentScene === 'garden';
@@ -726,6 +792,394 @@ export class AvatarStage {
         ctx.fill();
       }
       ctx.restore();
+    }
+  }
+
+  private drawHudOverlay(s: ScenicRig, dt: number, t: number): void {
+    const ctx = s.fxCtx;
+    if (!ctx) return;
+
+    const demoActive = t < this.demoTaskUntil;
+    if (demoActive && !this.demoBurstFired && this.demoTaskUntil - t < 0.72) {
+      this.demoBurstFired = true;
+      this.triggerTaskBurst(true);
+    }
+
+    const effectiveState: AssistantState = demoActive ? 'acting' : this.assistantState;
+    const hudTarget =
+      effectiveState === 'acting' || effectiveState === 'thinking' || effectiveState === 'transcribing' ? 1 : 0;
+    const gestureTarget = effectiveState === 'acting' ? 1 : effectiveState === 'thinking' ? 0.35 : 0;
+
+    this.hudIntensity = lerp(this.hudIntensity, hudTarget, expSmooth(dt, hudTarget > this.hudIntensity ? 8 : 5));
+    this.gestureIntensity = lerp(
+      this.gestureIntensity,
+      gestureTarget,
+      expSmooth(dt, gestureTarget > this.gestureIntensity ? 7.5 : 4.5),
+    );
+
+    const rootRect = s.root.getBoundingClientRect();
+    const boxRect = s.spriteBox.getBoundingClientRect();
+    if (rootRect.width <= 0 || rootRect.height <= 0 || boxRect.width <= 0 || boxRect.height <= 0) return;
+
+    const ax = boxRect.left - rootRect.left;
+    const ay = boxRect.top - rootRect.top;
+    const aw = boxRect.width;
+    const ah = boxRect.height;
+
+    const faceX = ax + aw * 0.5;
+    const eyeY = ay + ah * 0.145;
+    const leftHandX = ax + aw * 0.335;
+    const leftHandY = ay + ah * 0.56;
+    const rightHandX = ax + aw * 0.665;
+    const rightHandY = ay + ah * 0.56;
+    const consoleX = ax + aw * 0.5;
+    const consoleY = ay + ah * 0.42;
+
+    const anim = this.reducedMotion ? 0 : t;
+
+    // 1. Listening acoustic wave arcs near Ammu's ears
+    if (effectiveState === 'listening') {
+      ctx.save();
+      for (const side of [-1, 1] as const) {
+        const earX = faceX + side * aw * 0.135;
+        for (let i = 0; i < 3; i++) {
+          const phase = this.reducedMotion ? i / 3 : (t * 1.45 + i * 0.33) % 1;
+          const r = aw * (0.025 + phase * 0.085);
+          const alpha = (1 - phase) * 0.58;
+          ctx.strokeStyle = `rgba(52, 211, 153, ${alpha.toFixed(3)})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(earX, eyeY + ah * 0.015, r, side === 1 ? -0.58 : Math.PI - 0.58, side === 1 ? 0.58 : Math.PI + 0.58);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2. Speaking subtle acoustic halo reacting to live lip-sync energy
+    const voiceEnergy = clamp(this.cur.aa * 1.4 + this.cur.ih * 0.6 + this.cur.ou * 0.5, 0, 1);
+    if ((effectiveState === 'speaking' || !this.mouthTargetZero) && voiceEnergy > 0.03) {
+      ctx.save();
+      const baseR = aw * 0.17;
+      const pulseR = baseR + voiceEnergy * aw * 0.045;
+      const grad = ctx.createRadialGradient(consoleX, ay + ah * 0.33, baseR * 0.4, consoleX, ay + ah * 0.33, pulseR * 1.35);
+      grad.addColorStop(0, `rgba(56, 189, 248, ${(0.08 + voiceEnergy * 0.12).toFixed(3)})`);
+      grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(consoleX, ay + ah * 0.33, pulseR * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.22 + voiceEnergy * 0.42).toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      const bars = 24;
+      for (let i = 0; i < bars; i++) {
+        const ang = (i / bars) * Math.PI * 2 + anim * 0.4;
+        const amp = (0.3 + 0.7 * Math.abs(Math.sin(i * 1.7 + anim * 7))) * voiceEnergy * aw * 0.042;
+        ctx.beginPath();
+        ctx.moveTo(consoleX + Math.cos(ang) * baseR, ay + ah * 0.33 + Math.sin(ang) * (baseR * 0.55));
+        ctx.lineTo(
+          consoleX + Math.cos(ang) * (baseR + amp),
+          ay + ah * 0.33 + Math.sin(ang) * (baseR * 0.55 + amp * 0.6),
+        );
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 3. Holographic AR Digital Goggles + Floating Work Console + Hand-Gesture Light Arcs
+    if (this.hudIntensity > 0.02) {
+      const k = clamp(this.hudIntensity, 0, 1);
+
+      // --- 3A. AR Digital Goggles / Visor ---
+      ctx.save();
+      ctx.translate(faceX, eyeY);
+      const tiltRad = (this.cur.tilt * 0.22);
+      ctx.rotate(tiltRad);
+
+      const gw = aw * 0.215 * (0.94 + k * 0.06);
+      const gh = ah * 0.046;
+      const hw = gw / 2;
+      const hh = gh / 2;
+      const notch = Math.max(2.5, gh * 0.2);
+
+      const drawVisorPath = (): void => {
+        ctx.beginPath();
+        ctx.moveTo(-hw + notch, -hh);
+        ctx.lineTo(hw - notch, -hh);
+        ctx.lineTo(hw, -hh + notch);
+        ctx.lineTo(hw, hh - notch * 1.2);
+        ctx.lineTo(hw - notch * 1.5, hh);
+        ctx.lineTo(gh * 0.26, hh);
+        ctx.lineTo(0, hh - notch * 1.25);
+        ctx.lineTo(-gh * 0.26, hh);
+        ctx.lineTo(-hw + notch * 1.5, hh);
+        ctx.lineTo(-hw, hh - notch * 1.2);
+        ctx.lineTo(-hw, -hh + notch);
+        ctx.closePath();
+      };
+
+      // Glass fill with subtle cyan-indigo glow
+      const vGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+      vGrad.addColorStop(0, `rgba(14, 165, 233, ${(0.24 * k).toFixed(3)})`);
+      vGrad.addColorStop(0.5, `rgba(56, 189, 248, ${(0.14 * k).toFixed(3)})`);
+      vGrad.addColorStop(1, `rgba(129, 140, 248, ${(0.26 * k).toFixed(3)})`);
+      drawVisorPath();
+      ctx.fillStyle = vGrad;
+      ctx.fill();
+
+      // Animated scanline clipped inside the visor lenses
+      ctx.save();
+      drawVisorPath();
+      ctx.clip();
+      const scanPos = this.reducedMotion ? 0 : ((t * 1.35) % 1) * (gw + 28) - hw - 14;
+      const scanGrad = ctx.createLinearGradient(scanPos - 14, 0, scanPos + 14, 0);
+      scanGrad.addColorStop(0, 'rgba(186, 230, 253, 0)');
+      scanGrad.addColorStop(0.5, `rgba(186, 230, 253, ${(0.55 * k).toFixed(3)})`);
+      scanGrad.addColorStop(1, 'rgba(186, 230, 253, 0)');
+      ctx.fillStyle = scanGrad;
+      ctx.fillRect(scanPos - 14, -hh - 2, 28, gh + 4);
+
+      // Subtle eye-tracking target rings
+      for (const side of [-1, 1] as const) {
+        const ex = side * hw * 0.45;
+        const ey = 0;
+        const er = hh * 0.56;
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(0.52 * k).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(ex, ey, er, anim * 1.8 * side, anim * 1.8 * side + Math.PI * 1.45);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Outer visor rim
+      ctx.shadowColor = `rgba(56, 189, 248, ${(0.72 * k).toFixed(3)})`;
+      ctx.shadowBlur = 12;
+      drawVisorPath();
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.88 * k).toFixed(3)})`;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Temple side-arms + glowing ear indicators
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = `rgba(129, 140, 248, ${(0.62 * k).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      for (const side of [-1, 1] as const) {
+        ctx.beginPath();
+        ctx.moveTo(side * hw, -hh + notch * 0.9);
+        ctx.lineTo(side * (hw + aw * 0.032), -hh + notch * 0.5);
+        ctx.stroke();
+        ctx.fillStyle = `rgba(56, 189, 248, ${(0.75 * k).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(side * (hw + aw * 0.032), -hh + notch * 0.5, 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // --- 3B. Floating Holographic Work Console ---
+      const consoleR = Math.max(38, aw * 0.145) * (0.88 + k * 0.12);
+      ctx.save();
+      ctx.translate(consoleX, consoleY);
+
+      // Soft ambient holo glow
+      const hGrad = ctx.createRadialGradient(0, 0, consoleR * 0.1, 0, 0, consoleR * 1.35);
+      hGrad.addColorStop(0, `rgba(56, 189, 248, ${(0.18 * k).toFixed(3)})`);
+      hGrad.addColorStop(0.65, `rgba(99, 102, 241, ${(0.08 * k).toFixed(3)})`);
+      hGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
+      ctx.fillStyle = hGrad;
+      ctx.beginPath();
+      ctx.arc(0, 0, consoleR * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Hexagonal inner glass frame
+      ctx.strokeStyle = `rgba(125, 211, 252, ${(0.42 * k).toFixed(3)})`;
+      ctx.fillStyle = `rgba(8, 22, 42, ${(0.24 * k).toFixed(3)})`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI / 2;
+        const px = Math.cos(a) * consoleR * 0.72;
+        const py = Math.sin(a) * consoleR * 0.44;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Rotating segmented outer orbital rings
+      ctx.save();
+      ctx.scale(1, 0.52);
+      ctx.rotate(anim * 0.85);
+      ctx.strokeStyle = `rgba(56, 189, 248, ${(0.68 * k).toFixed(3)})`;
+      ctx.lineWidth = 1.7;
+      for (let i = 0; i < 3; i++) {
+        const start = (i * Math.PI * 2) / 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, consoleR * 1.05, start, start + Math.PI * 0.42);
+        ctx.stroke();
+      }
+      ctx.rotate(-anim * 1.6);
+      ctx.strokeStyle = `rgba(129, 140, 248, ${(0.55 * k).toFixed(3)})`;
+      ctx.lineWidth = 1.3;
+      ctx.setLineDash([5, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, consoleR * 0.86, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Center holographic telemetry bars inside the hex
+      const eqCount = 7;
+      const eqW = (consoleR * 0.78) / eqCount;
+      for (let i = 0; i < eqCount; i++) {
+        const hVal = 0.25 + 0.75 * Math.abs(Math.sin(anim * 5.2 + i * 0.9));
+        const bh = Math.max(4, hVal * consoleR * 0.34);
+        const bx = -consoleR * 0.39 + i * eqW + eqW * 0.18;
+        ctx.fillStyle =
+          i % 2 === 0
+            ? `rgba(56, 189, 248, ${(0.82 * k).toFixed(3)})`
+            : `rgba(129, 140, 248, ${(0.76 * k).toFixed(3)})`;
+        ctx.fillRect(bx, -bh / 2, eqW * 0.62, bh);
+      }
+
+      // Orbiting micro-node pills connected with hairlines
+      const nodes = 3;
+      for (let i = 0; i < nodes; i++) {
+        const ang = anim * 0.75 + (i * Math.PI * 2) / nodes;
+        const nx = Math.cos(ang) * consoleR * 1.18;
+        const ny = Math.sin(ang) * consoleR * 0.56;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.35 * k).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(ang) * consoleR * 0.75, Math.sin(ang) * consoleR * 0.36);
+        ctx.lineTo(nx, ny);
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(186, 230, 253, ${(0.92 * k).toFixed(3)})`;
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.85)';
+        ctx.shadowBlur = 8;
+        ctx.beginPath();
+        ctx.arc(nx, ny, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Task label readout pill below console ring
+      if (this.taskLabel) {
+        const labelText = this.taskLabel.toUpperCase();
+        ctx.font = '600 10.5px "JetBrains Mono", "Plus Jakarta Sans", monospace';
+        const metrics = ctx.measureText(labelText);
+        const pw = metrics.width + 18;
+        const ph = 20;
+        const py = consoleR * 0.68;
+
+        ctx.fillStyle = `rgba(6, 14, 28, ${(0.82 * k).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.62 * k).toFixed(3)})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(-pw / 2, py - ph / 2, pw, ph, 6);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = `rgba(224, 242, 254, ${(0.96 * k).toFixed(3)})`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labelText, 0, py + 0.5);
+      }
+
+      ctx.restore();
+
+      // --- 3C. Hand-Gesture Light Arcs (sweeping from hands to the floating console) ---
+      if (this.gestureIntensity > 0.05) {
+        const g = clamp(this.gestureIntensity, 0, 1);
+        ctx.save();
+        const hands: Array<{ x: number; y: number; side: -1 | 1; phaseOffset: number }> = [
+          { x: leftHandX, y: leftHandY, side: -1, phaseOffset: 0 },
+          { x: rightHandX, y: rightHandY, side: 1, phaseOffset: Math.PI },
+        ];
+        for (const hPt of hands) {
+          const swipeX = Math.sin(anim * 3.4 + hPt.phaseOffset) * consoleR * 0.52;
+          const swipeY = Math.cos(anim * 2.6 + hPt.phaseOffset) * consoleR * 0.2;
+          const tx = consoleX + hPt.side * consoleR * 0.34 + swipeX * 0.55;
+          const ty = consoleY + swipeY;
+
+          const ctrlX = (hPt.x + tx) / 2 + hPt.side * aw * 0.075;
+          const ctrlY = Math.min(hPt.y, ty) - ah * 0.05;
+
+          // Palm gesture halo ring
+          const palmR = 8 + Math.abs(Math.sin(anim * 4.2 + hPt.phaseOffset)) * 6;
+          ctx.strokeStyle = `rgba(56, 189, 248, ${(0.55 * g).toFixed(3)})`;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(hPt.x, hPt.y, palmR, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Glowing curved gesture ribbon
+          const arcGrad = ctx.createLinearGradient(hPt.x, hPt.y, tx, ty);
+          arcGrad.addColorStop(0, `rgba(129, 140, 248, ${(0.12 * g).toFixed(3)})`);
+          arcGrad.addColorStop(0.5, `rgba(56, 189, 248, ${(0.62 * g).toFixed(3)})`);
+          arcGrad.addColorStop(1, `rgba(186, 230, 253, ${(0.88 * g).toFixed(3)})`);
+          ctx.strokeStyle = arcGrad;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(hPt.x, hPt.y);
+          ctx.quadraticCurveTo(ctrlX, ctrlY, tx, ty);
+          ctx.stroke();
+
+          // Traveling spark moving from hand to holographic node
+          if (!this.reducedMotion) {
+            const p = (t * 1.6 + (hPt.side === 1 ? 0.5 : 0)) % 1;
+            const ip = 1 - p;
+            const sx = ip * ip * hPt.x + 2 * ip * p * ctrlX + p * p * tx;
+            const sy = ip * ip * hPt.y + 2 * ip * p * ctrlY + p * p * ty;
+            ctx.fillStyle = `rgba(224, 242, 254, ${(0.95 * g).toFixed(3)})`;
+            ctx.shadowColor = 'rgba(56, 189, 248, 0.9)';
+            ctx.shadowBlur = 10;
+            ctx.beginPath();
+            ctx.arc(sx, sy, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    // 4. Task completion / failure burst ring
+    if (this.burst) {
+      const age = t - this.burst.startedAt;
+      const dur = 0.85;
+      if (age >= dur) {
+        this.burst = null;
+      } else {
+        const p = clamp(age / dur, 0, 1);
+        const ease = 1 - Math.pow(1 - p, 3);
+        const color = this.burst.ok ? '52, 211, 153' : '248, 113, 113';
+        const r = Math.max(24, aw * 0.14) + ease * Math.max(54, aw * 0.22);
+
+        ctx.save();
+        ctx.translate(consoleX, consoleY);
+        ctx.strokeStyle = `rgba(${color}, ${((1 - p) * 0.85).toFixed(3)})`;
+        ctx.lineWidth = (1 - p) * 3.2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, r, r * 0.56, 0, 0, Math.PI * 2);
+        ctx.stroke();
+
+        const sparks = 10;
+        for (let i = 0; i < sparks; i++) {
+          const ang = (i / sparks) * Math.PI * 2;
+          const sr = r * (0.7 + ease * 0.45);
+          const sx = Math.cos(ang) * sr;
+          const sy = Math.sin(ang) * sr * 0.56;
+          ctx.fillStyle = `rgba(${color}, ${((1 - p) * 0.95).toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(1.2, (1 - p) * 3.6), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
     }
   }
 

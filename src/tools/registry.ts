@@ -5,6 +5,8 @@ import type { MemoryStore } from '../memory/store';
 import type { YouTubeController } from './youtube';
 import type { AppLauncher, InputDriver } from './system';
 import type { VisionService } from './vision';
+import type { DesktopController } from './desktop';
+import type { BrowserAssistant } from './browser';
 
 export type Tier = 'safe' | 'confirm_required';
 export type SideEffect = 'none' | 'local' | 'external';
@@ -28,10 +30,12 @@ export interface TurnState {
   userText: string;
   /** How many open/launch actions already ran this turn (hard cap: 1). */
   openActions: number;
+  /** How many message-send actions already ran this turn (hard cap: 1). */
+  sendActions?: number;
 }
 
 /** Intent kinds gated to the CURRENT user message (never history, memory, or assistant text). */
-export type IntentKind = 'youtube' | 'open';
+export type IntentKind = 'youtube' | 'open' | 'send';
 
 const INTENT_PATTERNS: Record<IntentKind, RegExp[]> = {
   // Explicit asks to open/play media: a media noun OR a play-verb, in Roman Hinglish or Devanagari.
@@ -42,10 +46,27 @@ const INTENT_PATTERNS: Record<IntentKind, RegExp[]> = {
   ],
   // Explicit asks to open an app/site/window.
   open: [
-    /\b(open|launch|start|run|show|khol|kholo|kholna|chalao|chala|dikhao)\b/i,
-    /(खोलो|खोलना|दिखाओ|शुरू)/,
+    /\b(open|launch|start|run|show|visit|navigate|go to|khol|kholo|kholna|chalao|chala|dikhao|jao)\b/i,
+    /(खोलो|खोलना|दिखाओ|शुरू|जाओ)/,
+  ],
+  // Explicit asks to send/reply a message in the CURRENT turn (never bare read-only "msg/message").
+  send: [
+    /\b(send|reply|respond|bhej|bhejo|bhejna|likh\s*do|likh\s*de|likho|type|bol\s*do|daal\s*do|forward|share)\b/i,
+    /(भेजो|भेजना|भेज\s*दो|रिप्लाई|लिख\s*दो|लिख\s*दे|लिखो)/,
   ],
 };
+
+function canonicalJson(val: unknown): string {
+  if (typeof val === 'string') return JSON.stringify(val.trim().replace(/\s+/g, ' '));
+  if (Array.isArray(val)) return `[${val.map(canonicalJson).join(',')}]`;
+  if (val && typeof val === 'object') {
+    const entries = Object.entries(val as Record<string, unknown>)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(val);
+}
 
 /** True only when the CURRENT user message explicitly requests this kind of action. */
 export function currentTurnIntentMatches(userText: string, kind: IntentKind): boolean {
@@ -67,6 +88,8 @@ export interface ToolDeps {
   apps: AppLauncher;
   input: InputDriver;
   vision: VisionService;
+  desktop: DesktopController;
+  browser: BrowserAssistant;
   confirm: ConfirmGateLike;
   audit(entry: Record<string, unknown>): void;
 }
@@ -158,15 +181,15 @@ export class ToolRegistry {
     if (call.args === null) {
       return fail('Invalid arguments: malformed JSON tool call arguments (received null).');
     }
-    const fp = `${call.name}:${JSON.stringify(call.args)}`;
+    const fp = `${call.name}:${canonicalJson(call.args)}`;
     if (turn.seen.has(fp)) return fail('Identical call already made this turn; do not repeat it.');
     turn.seen.add(fp);
 
-    // Current-turn intent guard: side-effecting open/play actions never replay from
+    // Current-turn intent guard: side-effecting open/play/send actions never replay from
     // prior turns, assistant history, or memory — only from the live user message.
     if (tool.intentKind && !currentTurnIntentMatches(turn.userText, tool.intentKind)) {
       return fail(
-        'Blocked: this action only runs when the user\'s CURRENT message explicitly asks to open/play it. Do not retry; just tell the user to ask again.',
+        'Blocked: this action only runs when the user\'s CURRENT message explicitly asks to open/play/send it. Do not retry; just tell the user to ask again.',
       );
     }
     // At most one open/launch action per turn, even with differing arguments.
@@ -175,6 +198,14 @@ export class ToolRegistry {
         return fail('Only one open/play action runs per turn. Continue the conversation instead.');
       }
       turn.openActions++;
+    }
+    // At most one outbound message send per turn (prevents accidental double-sending).
+    if (tool.intentKind === 'send') {
+      const sent = turn.sendActions ?? 0;
+      if (sent >= 1) {
+        return fail('Only one send/reply action runs per turn. Ask Sourav Sir before sending another message.');
+      }
+      turn.sendActions = sent + 1;
     }
 
     const parsed = tool.parse(call.args);

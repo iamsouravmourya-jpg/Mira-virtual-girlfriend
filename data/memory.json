@@ -1,6 +1,21 @@
 {
-  "nextId": 1,
-  "nextEpId": 1,
-  "memories": [],
-  "episodes": []
+  "nextId": 2,
+  "nextEpId": 2,
+  "memories": [
+    {
+      "id": 1,
+      "category": "profile",
+      "key": "name",
+      "value": "Sourav",
+      "confidence": 0.93,
+      "updated_at": 1797796174219
+    }
+  ],
+  "episodes": [
+    {
+      "id": 1,
+      "summary": "The user asked for their name and my identity.",
+      "created_at": 1797796160016
+    }
+  ]
 }

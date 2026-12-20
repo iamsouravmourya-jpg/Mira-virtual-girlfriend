@@ -5,6 +5,7 @@ const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;code
 
 export class MicRecorder {
   private stream: MediaStream | null = null;
+  private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
   private td = new Float32Array(1024);
   private rec: MediaRecorder | null = null;
@@ -26,11 +27,22 @@ export class MicRecorder {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone API unavailable in this window (secure context missing).');
     }
+    // Release any prior stream/context cleanly so repeated init calls never exhaust AudioContexts.
+    if (this.stream) {
+      for (const tr of this.stream.getTracks()) tr.stop();
+      this.stream = null;
+    }
+    if (this.ctx) {
+      void this.ctx.close().catch(() => undefined);
+      this.ctx = null;
+    }
     // AEC/NS/AGC on: first line of defence against speaker -> mic feedback
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
     });
     const ctx = new AudioContext();
+    this.ctx = ctx;
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     ctx.createMediaStreamSource(this.stream).connect(analyser);
@@ -66,7 +78,11 @@ export class MicRecorder {
       this.vadTimer = 0;
       if (this.vadRecording && this.rec && this.rec.state !== 'inactive') {
         this.vadRecording = false;
-        this.rec.stop();
+        try {
+          this.rec.stop();
+        } catch {
+          /* recorder already stopped */
+        }
       }
       return;
     }
@@ -79,7 +95,11 @@ export class MicRecorder {
     if (paused && this.vadRecording && this.rec && this.rec.state !== 'inactive') {
       this.vadRecording = false;
       this.rec.onstop = null;
-      this.rec.stop();
+      try {
+        this.rec.stop();
+      } catch {
+        /* recorder already stopped */
+      }
     }
   }
 
@@ -131,27 +151,44 @@ export class MicRecorder {
     this.rec.ondataavailable = (e): void => {
       if (e.data.size) this.chunks.push(e.data);
     };
-    this.rec.start(100);
+    try {
+      this.rec.start(100);
+    } catch (e) {
+      this.vadRecording = false;
+      this.lastError = e instanceof Error ? e.message : String(e);
+    }
   }
 
   private stopVadCapture(): void {
     const rec = this.rec;
+    this.rec = null;
     this.vadRecording = false;
     if (!rec || rec.state === 'inactive') return;
+    const mime = rec.mimeType || 'audio/webm';
+    const captured = [...this.chunks];
+    this.chunks = [];
     rec.onstop = async (): Promise<void> => {
-      const data = new Uint8Array(await new Blob(this.chunks, { type: 'audio/webm' }).arrayBuffer());
-      if (data.byteLength === 0) return; // nothing captured: never send STT an empty payload
-      const result: MicResult & { auto: true } = {
-        turnId: crypto.randomUUID(),
-        mime: 'audio/webm',
-        data,
-        durationMs: performance.now() - this.t0,
-        peakRms: this.peak,
-        auto: true,
-      };
-      this.onAuto?.(result);
+      try {
+        const data = new Uint8Array(await new Blob(captured, { type: mime }).arrayBuffer());
+        if (data.byteLength === 0) return; // nothing captured: never send STT an empty payload
+        const result: MicResult & { auto: true } = {
+          turnId: crypto.randomUUID(),
+          mime,
+          data,
+          durationMs: performance.now() - this.t0,
+          peakRms: this.peak,
+          auto: true,
+        };
+        this.onAuto?.(result);
+      } catch (e) {
+        this.lastError = e instanceof Error ? e.message : String(e);
+      }
     };
-    rec.stop();
+    try {
+      rec.stop();
+    } catch {
+      /* recorder already stopped */
+    }
   }
 
   /** Click-to-toggle start. Returns a human-readable error string, or null on success. */
@@ -169,7 +206,11 @@ export class MicRecorder {
     if (this.vadRecording && this.rec && this.rec.state !== 'inactive') {
       this.vadRecording = false;
       this.rec.onstop = null;
-      this.rec.stop();
+      try {
+        this.rec.stop();
+      } catch {
+        /* recorder already stopped */
+      }
     }
     const analyser = this.analyser;
     this.chunks = [];
@@ -179,7 +220,14 @@ export class MicRecorder {
     this.rec.ondataavailable = (e): void => {
       if (e.data.size) this.chunks.push(e.data);
     };
-    this.rec.start(100);
+    try {
+      this.rec.start(100);
+    } catch (e) {
+      this.manualActive = false;
+      const msg = e instanceof Error ? e.message : String(e);
+      this.lastError = msg;
+      return `Microphone could not start: ${msg}`;
+    }
     this.meter = window.setInterval(() => {
       analyser.getFloatTimeDomainData(this.td);
       let s = 0;
@@ -195,21 +243,35 @@ export class MicRecorder {
     clearInterval(this.meter);
     return new Promise((resolve) => {
       const rec = this.rec;
+      this.rec = null;
       if (!rec || rec.state === 'inactive') {
         this.lastError = 'Recording was never started.';
         resolve(null);
         return;
       }
+      const mime = rec.mimeType || 'audio/webm';
+      const captured = [...this.chunks];
+      this.chunks = [];
       rec.onstop = async (): Promise<void> => {
-        const data = new Uint8Array(await new Blob(this.chunks, { type: 'audio/webm' }).arrayBuffer());
-        if (data.byteLength === 0) {
-          this.lastError = 'Recording captured no audio (blob empty) — check the mic input device.';
+        try {
+          const data = new Uint8Array(await new Blob(captured, { type: mime }).arrayBuffer());
+          if (data.byteLength === 0) {
+            this.lastError = 'Recording captured no audio (blob empty) — check the mic input device.';
+            resolve(null);
+            return;
+          }
+          resolve({ turnId, mime, data, durationMs: performance.now() - this.t0, peakRms: this.peak });
+        } catch (e) {
+          this.lastError = e instanceof Error ? e.message : String(e);
           resolve(null);
-          return;
         }
-        resolve({ turnId, mime: rec.mimeType || 'audio/webm', data, durationMs: performance.now() - this.t0, peakRms: this.peak });
       };
-      rec.stop();
+      try {
+        rec.stop();
+      } catch {
+        this.lastError = 'Recording stopped unexpectedly.';
+        resolve(null);
+      }
     });
   }
 }

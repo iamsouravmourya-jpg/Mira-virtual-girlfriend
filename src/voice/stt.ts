@@ -32,7 +32,7 @@ export class OpenAiCompatStt implements SttProvider {
     form.append('response_format', 'json');
     form.append('temperature', '0');
     form.append('prompt', BIAS);
-    const res = await fetch(`${this.c.baseUrl}/audio/transcriptions`, {
+    const res = await fetch(`${this.c.baseUrl.replace(/\/+$/, '')}/audio/transcriptions`, {
       method: 'POST',
       body: form,
       signal,

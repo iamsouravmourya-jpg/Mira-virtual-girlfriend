@@ -2,7 +2,7 @@
   "name": "mira-desktop",
   "version": "1.0.0",
   "private": true,
-  "description": "Mira virtual companion with animated avatar stage, real-time lip-sync, voice interaction, and memory.",
+  "description": "Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.renderer.json",
     "dev": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/server.cjs && node dist/server.cjs",

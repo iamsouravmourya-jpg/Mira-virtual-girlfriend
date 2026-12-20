@@ -54,8 +54,19 @@ export class Orchestrator {
   private history: ChatMessage[] = [];
   private waiters = new Map<string, () => void>();
   private conversationActiveUntil = 0;
+  private lastAssistantReply = '';
+  private lastSubmitted = { text: '', at: 0 };
 
   constructor(private readonly d: OrchestratorDeps) {}
+
+  private isEchoOfLastReply(transcript: string): boolean {
+    if (!this.lastAssistantReply) return false;
+    const norm = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const heard = norm(transcript);
+    const spoken = norm(this.lastAssistantReply);
+    if (heard.length < 10 || !spoken) return false;
+    return spoken.includes(heard);
+  }
 
   onPttDown(): void {
     if (this.phase !== 'idle') this.cancel('barge_in'); // talking over her = barge-in
@@ -99,22 +110,29 @@ export class Orchestrator {
         const txt = await this.d.stt.transcribe({ data, mime: m.mime }, signal);
         if (!txt) return '';
         if (auto) {
+          if (this.isEchoOfLastReply(txt)) {
+            this.d.win.send('action:log', { text: `Ignored speaker echo: "${txt.slice(0, 50)}"` });
+            return '';
+          }
           const awake = Date.now() < this.conversationActiveUntil;
-          const hasWake = /\b(mira|meera|mera|miira)\b|मीरा/i.test(txt);
+          const hasWake = /\b(ammu|amu|amoo|ammo)\b|अम्मू|अमु/i.test(txt);
           if (!awake && !hasWake) {
-            this.d.win.send('action:log', { text: `Heard (ignored, say "Mira"): "${txt.slice(0, 60)}"` });
+            this.d.win.send('action:log', { text: `Heard (ignored, say "Ammu"): "${txt.slice(0, 60)}"` });
             return '';
           }
         }
         return txt;
       },
-      { emptyVoiceNotice: 'कुछ नहीं सुनाई दिया… थोड़े पास आकर दोबारा बोलो ना (empty transcript)' },
+      { emptyVoiceNotice: 'Sir, आवाज़ साफ़ नहीं आई… कृपया एक बार फिर बोलिए (empty transcript)' },
     );
   }
 
   onTextInput(rawText: string): void {
     const text = rawText.trim();
     if (!text) return;
+    const now = Date.now();
+    if (text === this.lastSubmitted.text && now - this.lastSubmitted.at < 700) return; // guard rapid double-submit
+    this.lastSubmitted = { text, at: now };
     if (this.phase !== 'idle') this.cancel('barge_in');
     const id = randomUUID();
     void this.runTurn(id, async () => text);
@@ -195,6 +213,7 @@ export class Orchestrator {
         seen: new Set(),
         userText,
         openActions: 0,
+        sendActions: 0,
       };
       this.d.win.send('transcript', { role: 'user', text: userText });
       this.setPhase('thinking');
@@ -205,7 +224,7 @@ export class Orchestrator {
         ...this.d.toolDeps,
         confirm: {
           request: (r, s) => {
-            speech.say({ text: 'Ek second, screen par confirm kar do.', mood: 'calm' });
+            speech.say({ text: 'जी Sir, कृपया screen पर confirm कर दीजिए।', mood: 'calm' });
             return this.d.gate.request(r, s);
           },
         },
@@ -217,9 +236,11 @@ export class Orchestrator {
       this.history = [...this.history, { role: 'user' as const, content: userText }, { role: 'assistant' as const, content: reply }].slice(
         -MAX_HISTORY,
       );
+      const cleanReply = reply.replace(/\[(happy|shy|thinking|calm|neutral|teasing)\]\s*/gi, '');
+      this.lastAssistantReply = cleanReply;
       this.d.win.send('transcript', {
         role: 'assistant',
-        text: reply.replace(/\[(happy|shy|thinking|calm|neutral|teasing)\]\s*/gi, ''),
+        text: cleanReply,
       });
       this.d.extractor.enqueue({ user: userText, assistant: reply }); // async, never sees tool output
       this.conversationActiveUntil = Date.now() + 30_000;
@@ -272,7 +293,7 @@ export class Orchestrator {
       if (state.signal.aborted) return spoken;
       this.setPhase('thinking');
     }
-    speech.say({ text: 'Thoda complicated ho gaya, ek baar phir se bolo na.', mood: 'calm' }); // round cap guard
+    speech.say({ text: 'Sir, यह step थोड़ा complex हो गया, कृपया एक बार फिर बताइए।', mood: 'calm' }); // round cap guard
     return spoken;
   }
 

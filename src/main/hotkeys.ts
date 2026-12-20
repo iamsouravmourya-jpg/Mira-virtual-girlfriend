@@ -35,7 +35,11 @@ export function registerHotkeys(h: HotkeyHandlers): () => void {
     });
     uIOhook.start();
     return () => {
-      uIOhook.stop();
+      try {
+        uIOhook.stop();
+      } catch {
+        /* ignore native hook teardown error during Windows sleep/exit */
+      }
       globalShortcut.unregisterAll();
     };
   } catch {

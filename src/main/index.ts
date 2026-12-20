@@ -17,15 +17,18 @@ import { buildTools } from '../tools/definitions';
 import { YouTubeController } from '../tools/youtube';
 import { AppLauncher, InputDriver } from '../tools/system';
 import { VisionService } from '../tools/vision';
+import { DesktopController } from '../tools/desktop';
+import { BrowserAssistant } from '../tools/browser';
 import type { RendererToMainEvents } from '../shared/ipc';
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-if (!app.requestSingleInstanceLock()) app.quit();
-
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
 void app.whenReady().then(() => {
   const cfg = loadConfig();
   const userData = app.getPath('userData');
-  const log = (m: string): void => console.log(`[mira] ${m}`);
+  const log = (m: string): void => console.log(`[ammu] ${m}`);
   log(`repo root resolved: ${REPO_ROOT}`);
 
   const memory = new MemoryStore(path.join(userData, 'memory.db'));
@@ -68,6 +71,8 @@ void app.whenReady().then(() => {
     apps: new AppLauncher(path.join(userData, 'allowlist.json')),
     input: new InputDriver(),
     vision: new VisionService(llm),
+    desktop: new DesktopController(),
+    browser: new BrowserAssistant(),
     audit: (e) => appendFileSync(path.join(userData, 'audit.jsonl'), `${JSON.stringify(e)}\n`),
   };
   const orch = new Orchestrator({
@@ -147,10 +152,15 @@ void app.whenReady().then(() => {
   globalShortcut.register('Control+Alt+Q', () => app.quit());
   app.on('will-quit', () => {
     clearInterval(statsTimer);
+    globalShortcut.unregisterAll();
     unhook();
     void youtube.close();
     memory.close();
   });
+}).catch((err: unknown) => {
+  console.error('[ammu] fatal Electron startup error:', err);
+  app.quit();
 });
+}
 
 app.on('window-all-closed', () => app.quit());

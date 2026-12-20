@@ -26,10 +26,22 @@ function loadDotEnv(): string {
 
 export const REPO_ROOT = loadDotEnv();
 
-const optStr = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().optional());
-const optUrl = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().url().optional());
+const stripEnv = (v: unknown): string | undefined => {
+  if (typeof v !== 'string') return undefined;
+  // Strip inline comments like "groq   # groq | gemini" while keeping # inside URLs (no leading space).
+  const noComment = v.replace(/\s+#.*$/, '').replace(/^#.*$/, '').trim();
+  return noComment === '' ? undefined : noComment;
+};
+
+const optStr = z.preprocess(stripEnv, z.string().optional().catch(undefined));
+const optUrl = z.preprocess(stripEnv, z.string().url().optional().catch(undefined));
 const optEnum = <T extends readonly [string, ...string[]]>(vals: T, def: T[number]) =>
-  z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.enum(vals).default(def));
+  z.preprocess(
+    (v) => stripEnv(v)?.toLowerCase(),
+    z.enum(vals).catch(def).default(def),
+  );
+const optNum = (def: number) =>
+  z.preprocess(stripEnv, z.coerce.number().finite().catch(def).default(def));
 
 const Env = z.object({
   // Primary chat provider. Both keys can coexist in .env; the secondary is an automatic fallback.
@@ -51,27 +63,27 @@ const Env = z.object({
   TTS_ENDPOINT: optUrl,
   STT_PROVIDER: optEnum(['groq', 'local'] as const, 'groq'),
   STT_LOCAL_URL: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    z.string().url().default('http://127.0.0.1:8000/v1'),
+    stripEnv,
+    z.string().url().catch('http://127.0.0.1:8000/v1').default('http://127.0.0.1:8000/v1'),
   ),
   STT_LOCAL_MODEL: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    z.string().default('Systran/faster-whisper-small'),
+    stripEnv,
+    z.string().catch('Systran/faster-whisper-small').default('Systran/faster-whisper-small'),
   ),
   TTS_VOICE: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    z.string().default('hi-IN-SwaraNeural'),
+    stripEnv,
+    z.string().catch('hi-IN-SwaraNeural').default('hi-IN-SwaraNeural'),
   ),
   TTS_VOICE_HI: z.preprocess(
-    (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-    z.string().default('hi-IN-SwaraNeural'),
+    stripEnv,
+    z.string().catch('hi-IN-SwaraNeural').default('hi-IN-SwaraNeural'),
   ),
-  TTS_RATE_PCT: z.preprocess((v) => (v === '' || v === undefined ? undefined : v), z.coerce.number().default(-4)),
-  TTS_PITCH_HZ: z.preprocess((v) => (v === '' || v === undefined ? undefined : v), z.coerce.number().default(3)),
+  TTS_RATE_PCT: optNum(-4),
+  TTS_PITCH_HZ: optNum(3),
   BROWSER_CHANNEL: optEnum(['msedge', 'chrome'] as const, 'msedge'),
   MEMORY_TOP_K: z.preprocess(
-    (v) => (v === '' || v === undefined ? undefined : v),
-    z.coerce.number().int().min(1).max(12).default(6),
+    stripEnv,
+    z.coerce.number().int().min(1).max(12).catch(6).default(6),
   ),
 });
 

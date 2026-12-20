@@ -1,180 +1,122 @@
-# Mira — Virtual Girlfriend Desktop Companion
+# Ammu — Personal AI Desktop Assistant for Sourav Sir
 
-A free, fully local TTS-powered VRoid (`.vrm`) avatar desktop companion built with Electron + TypeScript + Three.js + `@pixiv/three-vrm`, with an `edge-tts` FastAPI sidecar for Hindi/Hinglish female voice synthesis (`hi-IN-SwaraNeural`).
+**Ammu** is a local-first, voice-powered personal AI desktop assistant built for **Sourav Sir** with Electron + TypeScript + Three.js + `@pixiv/three-vrm` and free neural Hinglish speech synthesis (`edge-tts`, `hi-IN-SwaraNeural`).
+
+When launched on **Windows desktop**, Ammu can see your live screen, list and switch open windows, read live Chrome tabs (including **WhatsApp Web** messages), draft and send replies (with on-screen **Allow / Deny** confirmation before sending), open **any website** or desktop app, copy/read clipboard, type Hindi/English/emoji text, click/scroll, control YouTube playback, and remember preferences locally.
+
+## Key Capabilities
+
+- **Respectful Assistant Persona** — Addresses you as **Sourav Sir** / **Sir** in warm, natural Hinglish (feminine grammar for Ammu, respectful Hindi grammar for you). Wake word: **"Ammu"**.
+- **Dual Load-Balanced AI Brain (`Groq + Gemini`)** — When both `GROQ_API_KEY` and `GEMINI_API_KEY` are set, Ammu rotates turns round-robin across both providers to maximize free-tier headroom and avoid rate limits. Any provider returning HTTP **429 / quota** automatically enters a **60s cooldown** (15s on other errors/timeouts) while the other provider replies immediately.
+  - Fast verified defaults: **`gemini-3.1-flash-lite`** for chat/utility, **`gemini-3.5-flash-lite`** for live screen vision, **`openai/gpt-oss-120b`** on Groq, plus built-in offline assistant replies (`local.ts`) if no keys are configured.
+- **Holographic AR Task HUD & Reactions** — Whenever Ammu executes a task, digital **AR smart goggles** appear smoothly over her eyes with a **floating hex work console** displaying the active task label (e.g., `Reading Screen...`, `WhatsApp Reply...`, `Opening Website...`), animated **hand-gesture light arcs**, listening sonar waves, live voice-driven speaking halo, and emerald/coral completion bursts. Respects `prefers-reduced-motion`. Preview it anytime via **System → Task FX**.
+- **Screen Vision & UI Control** — Captures the active monitor (`capture_and_inspect_screen`) via Gemini Vision to read visible apps, WhatsApp messages, chats, or errors, and locate UI elements (`click_at`, `scroll_screen`).
+- **Open Windows Awareness** — Lists currently open desktop windows with UTF-8 title support (`list_open_windows`) and brings Chrome, WhatsApp, VS Code, or Notepad to the front (`focus_window`).
+- **Any Website & Live Browser Tabs** — Opens any `http://` or `https://` website (`open_website` — shortcuts for `whatsapp`, `gmail`, `github`, `chatgpt`, `gemini`, `instagram`, `linkedin`, `youtube`, etc.) and reads live Chrome tabs via DevTools CDP (`browser_list_tabs`, `browser_read_tab`, `browser_read_site`).
+- **WhatsApp Web Read & Reply** — Reads incoming unread chats/messages on WhatsApp Web (directly via Chrome remote debugging on port `9222` or visually via screen vision) and sends replies (`whatsapp_send_reply` / `type_and_send`) **only when your current message explicitly asks to send/reply and you approve on screen**.
+- **Repeat-Loop & Safety Guards** — Read-only questions (e.g. *"whatsapp par kya msg aaya hai"*) are blocked from triggering send/reply tools. Canonical key-order deduplication, max 1 open + 1 send per turn, TTS speaker-echo suppression, 650ms post-speech mic resume delay, and 700ms double-submit debounce prevent accidental repeats. External content (screenshots, WhatsApp, websites, clipboard, commands) is always treated as untrusted data.
+- **Unicode / Hindi Typing & Clipboard** — Pastes non-ASCII/Devanagari/emoji text via the clipboard with a safe restore check (restores previous clipboard only if unchanged) so Hindi/Hinglish messages type accurately into WhatsApp and browsers.
+- **Natural Free Voice (`edge-tts`)** — Tuned `hi-IN-SwaraNeural` prosody per mood (`calm`, `happy`, `thinking`, `shy`), Hinglish abbreviation expansion (`msg` → `message`, `pls` → `please`, `Dr.` → `Doctor`), and natural pause smoothing. Allowlisted Indian neural voices: `hi-IN-SwaraNeural`, `en-IN-NeerjaExpressiveNeural`, `en-IN-NeerjaNeural`, `hi-IN-MadhurNeural`.
+- **Animated Stage & VRM Avatar** — Interactive full-body scenic stage (`Terrace`, `Garden`, `Room`) with click-to-walk, wave/greet gestures, lip-sync, solid dark obsidian backdrop (never accidentally transparent in Electron), and drag-and-drop `.vrm` 3D avatar support (floating transparency activates only when a `.vrm` model is loaded).
 
 ## Tech Stack
 
 | Layer | Tech |
 |-------|------|
-| Shell | Electron |
-| Language | TypeScript |
+| Desktop Shell | Electron (Windows overlay + optional click-through mode) |
+| Language | TypeScript (strict) |
 | Build | Vite + `esbuild` + `tsc` |
-| 3D Avatar | Three.js + `@pixiv/three-vrm` (VRM 1.0), auto-framed full-portrait camera |
-| TTS | `edge-tts` (Python FastAPI sidecar, `hi-IN-SwaraNeural`) + Node `msedge-tts` for browser mode |
-| STT | Groq Whisper (`whisper-large-v3-turbo`) or local faster-whisper |
-| LLM | Groq primary → Gemini automatic fallback → built-in local Hinglish replies |
-| Memory | Portable JSON store (`data/memory.json` server-side, Electron `userData`), no native modules |
-| UI | Vanilla HTML/CSS/TS glassmorphism overlay (no React/Vue) |
+| Desktop Automation | `@nut-tree-fork/nut-js`, Win32 PowerShell UTF-8 window control, `playwright-core` (Edge/Chrome fallback + CDP + YouTube) |
+| Screen Vision | Electron `desktopCapturer` + `gemini-3.5-flash-lite` |
+| Chat LLM | Dual load-balanced `Groq` + `Gemini` (`gemini-3.1-flash-lite`) + offline `local.ts` |
+| TTS (Free) | `edge-tts` (Python FastAPI sidecar on `127.0.0.1:8765`) + Node `msedge-tts` for web mode |
+| STT | Groq Whisper (`whisper-large-v3-turbo` with `whisper-large-v3` fallback) or local faster-whisper |
+| Memory | Portable JSON store (`data/memory.json` server-side, Electron `userData`) |
+| 3D Avatar | Three.js + `@pixiv/three-vrm` (VRM 1.0) |
 
-## Features
+## Setup & Run (Windows Desktop)
 
-- **Free TTS** — `edge-tts` sidecar, no API keys, no paid providers.
-- **Hindi/Hinglish female voice** — `hi-IN-SwaraNeural`, default rate `-4%`, pitch `+3Hz`.
-- **VRoid lip-sync** — Web Audio API `AnalyserNode` drives VRM mouth expressions (`aa`/`oh`/`ih`) with idle decay.
-- **No overlapping voices** — playback stops/cleans up before a new reply starts.
-- **Speech-text cleanup** — markdown, code blocks, URLs, emojis, and control characters stripped before synthesis.
-- **Provider fallback chain** — Groq → Gemini → canned local Hinglish replies; a provider is retried elsewhere on missing model, HTTP 401/404/429/5xx, timeout, or empty stream. Partial replies are never duplicated across providers.
-- **Auto-framed VRM** — bounding-box + head/hips bone framing keeps the full portrait in frame at every window size.
-- **Glass overlay UI** — floating status bar (state pill, provider badge, click-through indicator), subtitle bubble, and bottom chat dock; empty space stays non-blocking.
-- **Local-first** — runs entirely on your machine; only LLM/STT calls go to an API.
+### 1. Prerequisites
+- **Node.js** 18+
+- **Python** 3.11+
 
-## Project Structure
-
-```
-mira/
-├── tts_server.py          # FastAPI edge-tts sidecar (127.0.0.1:8765, POST /api/speak)
-├── run_mira.py            # Launcher: installs deps, builds, starts sidecar, launches Electron
-├── server.ts              # Node/Express dev server (Vite middleware in dev)
-├── package.json           # Node deps & scripts
-├── bun.lock               # Bun lockfile
-├── package-lock.json      # npm lockfile
-├── .env                   # API keys (NOT committed — create from .env.example)
-├── .env.example           # Example env template
-├── .gitignore             # excludes .env, node_modules, dist, *.vrm, logs
-├── tsconfig.node.json     # Node/TypeScript config
-├── tsconfig.renderer.json # Renderer/TypeScript config
-├── vite.config.ts         # Vite build config
-├── metadata.json          # App metadata
-├── Mira.vrm               # Source VRM avatar file
-├── assets/                # Avatar + scene images (runtime)
-│   ├── avatar.vrm         # Runtime copy of Mira.vrm
-│   ├── mira_full_*.jpg    # Avatar expression frames
-│   └── scene_*.jpg        # Background scenes
-├── data/                  # Local memory store
-│   └── memory.json
-├── public/                # Public assets
-│   └── assets/aistudio/
-├── dist/                  # Build output (not committed)
-├── node_modules/          # npm deps (not committed)
-└── src/
-    ├── main/              # Electron main process
-    │   ├── index.ts       # App wiring (llm/stt/tts/memory/tools/orchestrator)
-    │   ├── config.ts      # Zod config schema (.env)
-    │   ├── orchestrator.ts# Turn state machine (listen -> transcribe -> think -> speak)
-    │   ├── window.ts      # BrowserWindow: work-area sizing/DPI clamps, transparent frameless overlay, click-through
-    │   ├── preload.ts     # Preload script (contextBridge IPC)
-    │   ├── hotkeys.ts     # Global hotkeys (Ctrl+Space, Ctrl+Alt+M, Ctrl+Alt+Q)
-    │   ├── confirm.ts     # Confirmation dialogs
-    │   └── llm/           # LLM providers + system prompt
-    │       ├── index.ts   # LLM provider chain (Groq → Gemini → local) with timeouts + secret redaction
-    │       ├── prompt.ts  # System prompt (Hinglish)
-    │       ├── types.ts   # LLM types
-    │       ├── openai.ts  # OpenAI-compatible provider (Groq)
-    │       ├── gemini.ts  # Gemini provider
-    │       ├── local.ts   # Offline canned Hinglish replies (terminal fallback)
-    │       └── sse.ts     # Robust SSE streaming helper
-    ├── renderer/          # Electron renderer (UI + avatar + audio)
-    │   ├── main.ts        # Renderer entry; wires IPC -> AudioPlayer/AvatarStage/MicRecorder
-    │   ├── index.html     # UI + inline CSS
-    │   ├── audio.ts       # AudioPlayer: AudioContext/AnalyserNode playback
-    │   ├── avatar.ts      # AvatarStage: Three.js + VRM lip-sync
-    │   ├── mic.ts         # MicRecorder: MediaRecorder + VAD
-    │   ├── voice-queue.ts # Voice playback queue (no overlapping)
-    │   └── web-bridge.ts  # Web bridge for renderer <-> main IPC
-    ├── voice/             # Voice pipeline
-    │   ├── tts.ts         # EdgeTts: proxies to FastAPI sidecar POST /api/speak
-    │   ├── speech.ts      # SpeechPipeline: ordered synthesis + playback
-    │   ├── sentence.ts    # SentenceSplitter: splits LLM stream into utterances
-    │   └── stt.ts         # STT provider
-    ├── shared/            # Shared types
-    │   └── ipc.ts         # IPC event types
-    ├── memory/            # portable JSON-backed memory store
-    │   ├── store.ts       # MemoryStore: CRUD + token-overlap search (no native deps)
-    │   ├── extractor.ts   # Memory extraction from conversation
-    │   └── retrieve.ts    # Memory retrieval
-    └── tools/             # Tool registry
-        ├── registry.ts    # Tool registry
-        ├── definitions.ts # Tool definitions (Zod schemas)
-        ├── system.ts      # System tools
-        ├── vision.ts      # Vision tools
-        └── youtube.ts     # YouTube tools
-```
-
-## TTS Endpoint (`POST /api/speak`)
-
-Hosted by the local FastAPI sidecar at `http://127.0.0.1:8765/api/speak`.
-
-**Request:**
-```json
-{
-  "text": "अरे सुनो, आज dinner में क्या खाया तुमने?",
-  "rate": "-4%",
-  "pitch": "+3Hz"
-}
-```
-
-**Response:** `audio/mpeg` MP3 bytes (in-memory, no temp files).
-
-**Errors:**
-- `400` — text is empty after cleanup (markdown/URLs/emojis removed)
-- `502` — edge-tts synthesis failed
-
-**Voice:** `hi-IN-SwaraNeural` (fixed). Default rate `-4%`, pitch `+3Hz`.
-
-## Setup & Run
-
-### Prerequisites
-- Node.js (for `npm`, Electron)
-- Python 3.12+ (for the edge-tts sidecar)
-
-### Python deps (sidecar)
+### 2. Install Python dependencies (for free TTS sidecar)
 ```powershell
 pip install edge-tts fastapi uvicorn pydantic
 ```
 
-### Install & run
+### 3. Configure `.env`
 ```powershell
-# Clone
-git clone https://github.com/iamsouravmourya-jpg/Mira-virtual-girlfriend.git
-cd Mira-virtual-girlfriend
-
-# Create .env from template (add your LLM API keys)
 copy .env.example .env
-
-# Launch (installs npm deps, builds, starts TTS sidecar on 8765, waits for health, launches Electron, cleans up on exit)
-python run_mira.py
 ```
+Add **both** API keys in `.env` for fastest speed, zero rate-limit bottlenecks, live screen vision, and voice STT:
+- `GEMINI_API_KEY` — fast `gemini-3.1-flash-lite` replies + **`gemini-3.5-flash-lite` live screen vision**
+- `GROQ_API_KEY` — ultra-fast chat + **Whisper voice transcription (`whisper-large-v3-turbo`)**
 
-### Dev mode
+When both keys are present, the top-bar badge displays **`Groq + Gemini`** and requests automatically rotate between them with 60s rate-limit cooldown failover.
+
+### 4. Launch Ammu (Desktop App)
 ```powershell
-npm run dev   # esbuild server + Vite middleware
+python run_ammu.py
 ```
+*(Or `python run_mira.py` — both launch Ammu identically.)*
 
-### Build only
+What the launcher handles automatically:
+- Checks `node`, `npm`, and Python TTS packages (`edge_tts`, `fastapi`, `uvicorn`, `pydantic`)
+- Creates `.env` from `.env.example` if missing and syncs `Ammu.vrm` if placed in the root folder
+- Rebuilds `dist/` only when `src/` or `assets/` changed (including `dist/server.cjs`)
+- Reuses an already-running server on port `3000` (avoids `EADDRINUSE`)
+- Opens Electron loaded from `http://127.0.0.1:3000` (clean green-screen sprite chroma-keying with zero `file://` CORS issues), automatically falling back to `dist/renderer/index.html` if localhost is blocked
+- Shuts down child processes cleanly on Windows via `taskkill /F /T /PID`
+
+### 5. Optional: Enable Direct Chrome Tab & WhatsApp Web Reading
+Ammu can read WhatsApp Web visually using screen vision anytime. For **faster, exact message reading & one-step WhatsApp replying** without screenshots, launch Chrome with remote debugging enabled:
 ```powershell
-npm run build   # Vite build + esbuild server bundle + typecheck
+chrome.exe --remote-debugging-port=9222
+```
+Open WhatsApp Web (or Gmail / any website) in that Chrome window and ask Ammu:
+- *"Chrome mein WhatsApp check karo koi message aaya hai kya"*
+- *"Rahul ka last message padh kar batao"*
+- *"Isko reply bhej do: Main 10 minute mein call karta hoon"* (Ammu asks for your **Allow / Deny** approval before sending!)
+
+### 6. Browser / Web Preview Mode
+Web preview mode supports chatting, voice playback, scenes, Task FX HUD preview, and memory — it cannot access your local Windows desktop, screen, or Chrome tabs.
+```powershell
+# Terminal 1 (optional Python sidecar; Node server also has built-in msedge-tts)
+python tts_server.py
+
+# Terminal 2
+npm run dev   # http://localhost:3000
 ```
 
-### Scripts
+## Controls & Shortcuts
+
+| Control | Action |
+|---------|--------|
+| **Wake word `"Ammu"`** | Hands-free voice activation |
+| **Hold `Ctrl+Space`** | Push-to-talk voice input (also click mic button) |
+| **`Ctrl+Alt+M`** | Toggle Click-Through mode (mouse passes through empty stage) |
+| **`Esc`** | Stop current reply / voice playback |
+| **`Ctrl+Alt+Q`** | Quit desktop app |
+| **System → Task FX** | Preview holographic AR goggles, floating console, and hand-gesture arcs |
+
+## Windows Troubleshooting
+
+- **Transparent background?** Fixed — scenic mode uses a solid `#05080f` backdrop, mounts the scene immediately, loads from `http://127.0.0.1:3000` (avoiding `file://` CORS failures), and falls back safely if chroma-keying fails. Transparency only turns on when you explicitly drop a `.vrm` 3D avatar.
+- **Screen vision says unavailable?** Confirm `GEMINI_API_KEY` is set in `.env` (Groq text models cannot inspect images).
+- **Playwright website reader fails on Windows?** Ammu automatically tries Microsoft Edge (`msedge`), then Google Chrome (`chrome`), then bundled Chromium — no extra browser download required if Edge or Chrome is installed.
+- **No voice output on desktop?** Install Python deps once: `pip install edge-tts fastapi uvicorn pydantic`.
+- **Hindi/emoji window titles garbled?** PowerShell window commands explicitly force UTF-8 output encoding (`[Console]::OutputEncoding = [System.Text.Encoding]::UTF8`).
+
+## Available Scripts
+
 | Script | Description |
 |--------|-------------|
-| `npm run dev` | Bundle server with esbuild and run with Vite middleware |
-| `npm run build` | Vite production build + esbuild server bundle + typecheck |
-| `npm run start` | Production: bundle server and run with NODE_ENV=production |
-| `npm run typecheck` | Type-check Node and renderer configs |
-
-## Controls
-
-- Hold **Ctrl+Space** (or click Mic / type in the chat dock) to talk to Mira
-- **Ctrl+Alt+M**: toggle click-through (the overlay ignores the mouse except over its glass controls)
-- **Esc**: stop the current reply and playback
-- **Ctrl+Alt+Q**: quit (desktop app)
-
-## Environment Variables
-
-Copy `.env.example` to `.env` and fill in your API keys. You may set **both** `GROQ_API_KEY` and `GEMINI_API_KEY` at the same time — `LLM_PROVIDER` picks the primary and the other provider becomes the automatic fallback. Model overrides (`GROQ_MODEL`, `GEMINI_MODEL`, `LLM_MODEL`, `VISION_MODEL`, `UTILITY_MODEL`) are optional; safe active-model defaults are baked in. Without any keys, Mira still answers with built-in local Hinglish replies.
-
-`.env` is loaded relative to the resolved repo root, so launching from the repo root, `dist/`, or `run_mira.py` all work identically.
+| `npm run dev` | Build `server.ts` and start server with Vite middleware on port `3000` |
+| `npm run build` | Production build (renderer + `dist/server.cjs` + Electron main/preload + typecheck) |
+| `npm run start` | Run built server in production mode |
+| `npm run typecheck` | Type-check Node and renderer TypeScript configs |
+| `node scripts/verify-fixes.mjs` | Run all 57 layout, security, IPC, mic, and TTS invariants |
 
 ## License
 

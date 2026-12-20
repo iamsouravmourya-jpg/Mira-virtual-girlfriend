@@ -14,18 +14,18 @@ import { MemoryStore, CATEGORIES, type Category } from './src/memory/store';
 import { buildMemoryContext } from './src/memory/retrieve';
 import { MemoryExtractor } from './src/memory/extractor';
 import { OpenAiCompatStt, type SttProvider } from './src/voice/stt';
-import { cleanSpeechText } from './src/voice/tts';
+import { ALLOWED_EDGE_VOICES, cleanSpeechText } from './src/voice/tts';
 
 const PORT = 3000;
 const HOST = '0.0.0.0';
 const TTS_VOICE = 'hi-IN-SwaraNeural';
-const DEFAULT_RATE = '-4%';
-const DEFAULT_PITCH = '+3Hz';
+const DEFAULT_RATE = '-2%';
+const DEFAULT_PITCH = '+1Hz';
 const MAX_HISTORY = 12;
 const MAX_ROUNDS = 3;
 
 const cfg = loadConfig();
-const log = (m: string): void => console.log(`[mira] ${m}`);
+const log = (m: string): void => console.log(`[ammu] ${m}`);
 log(`repo root resolved: ${REPO_ROOT}`);
 
 const memory = new MemoryStore(path.join(REPO_ROOT, 'data', 'memory.json'));
@@ -143,10 +143,10 @@ function executeMemoryTool(call: ToolCall): { ok: boolean; message: string; data
   }
 }
 
-async function synthesizeEdgeMp3(text: string, rate: string, pitch: string): Promise<Buffer> {
+async function synthesizeEdgeMp3(text: string, rate: string, pitch: string, voice: string): Promise<Buffer> {
   const tts = new MsEdgeTTS({ connectionTimeoutMs: 10_000, synthesisTimeoutMs: 25_000 });
   try {
-    await tts.setMetadata(TTS_VOICE, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+    await tts.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
     const { audioStream } = tts.toStream(text, { rate, pitch });
     const chunks: Buffer[] = [];
     await new Promise<void>((resolve, reject) => {
@@ -156,7 +156,11 @@ async function synthesizeEdgeMp3(text: string, rate: string, pitch: string): Pro
     });
     return Buffer.concat(chunks);
   } finally {
-    tts.close();
+    try {
+      tts.close();
+    } catch {
+      /* ignore websocket teardown errors */
+    }
   }
 }
 
@@ -172,6 +176,7 @@ const SpeakSchema = z.object({
   text: z.string(),
   rate: z.string().optional(),
   pitch: z.string().optional(),
+  voice: z.string().optional(),
 });
 
 const ChatSchema = z.object({
@@ -232,15 +237,17 @@ async function startServer(): Promise<void> {
     }
     const rate = parsed.data.rate?.trim() || DEFAULT_RATE;
     const pitch = parsed.data.pitch?.trim() || DEFAULT_PITCH;
+    const reqVoice = parsed.data.voice?.trim() ?? '';
+    const voice = (ALLOWED_EDGE_VOICES as readonly string[]).includes(reqVoice) ? reqVoice : TTS_VOICE;
 
     try {
-      const audio = await synthesizeEdgeMp3(cleaned, rate, pitch);
+      const audio = await synthesizeEdgeMp3(cleaned, rate, pitch, voice);
       if (!audio.length) {
         log('[TTS] error: edge-tts returned 0 bytes');
         res.status(502).json({ detail: 'edge-tts returned empty audio.' });
         return;
       }
-      log(`[TTS] synthesized ${audio.length} bytes (${cleaned.length} chars)`);
+      log(`[TTS] synthesized ${audio.length} bytes (${cleaned.length} chars, voice=${voice})`);
       res.setHeader('Content-Type', 'audio/mpeg');
       res.setHeader('Cache-Control', 'no-store');
       res.send(audio);
@@ -428,6 +435,6 @@ async function startServer(): Promise<void> {
 }
 
 startServer().catch((err) => {
-  console.error('[mira] fatal startup error:', err);
+  console.error('[ammu] fatal startup error:', err);
   process.exit(1);
 });
