@@ -1,14 +1,14 @@
 # Mira — Virtual Girlfriend Desktop Companion
 
-A free, fully local TTS (text-to-speech) powered VRoid (`.vrm`) avatar desktop companion built with Electron + TypeScript + Three.js + `@pixiv/three-vrm`, with an `edge-tts` FastAPI sidecar for Hindi/Hinglish female voice synthesis (`hi-IN-SwaraNeural`).
+A free, fully local TTS-powered VRoid (`.vrm`) avatar desktop companion built with Electron + TypeScript + Three.js + `@pixiv/three-vrm`, with an `edge-tts` FastAPI sidecar for Hindi/Hinglish female voice synthesis (`hi-IN-SwaraNeural`).
 
 ## Tech Stack
 
 | Layer | Tech |
 |-------|------|
-| Shell | Electron 34 |
+| Shell | Electron |
 | Language | TypeScript |
-| Build | Vite + `tsc` |
+| Build | Vite + `esbuild` + `tsc` |
 | 3D Avatar | Three.js + `@pixiv/three-vrm` (VRM 1.0) |
 | TTS | `edge-tts` (Python FastAPI sidecar, `hi-IN-SwaraNeural`) |
 | STT | Groq Whisper or local faster-whisper |
@@ -24,42 +24,77 @@ A free, fully local TTS (text-to-speech) powered VRoid (`.vrm`) avatar desktop c
 - **No overlapping voices** — playback stops/cleans up before a new reply starts.
 - **Speech-text cleanup** — markdown, code blocks, URLs, and emojis stripped before synthesis.
 - **Natural Hinglish LLM prompt** — short (1–2 line) replies, Devanagari Hindi + Latin English, natural `,`/`...` pauses.
+- **Local-first** — runs entirely on your machine; only LLM calls go to an API.
 
 ## Project Structure
 
 ```
 mira/
 ├── tts_server.py          # FastAPI edge-tts sidecar (127.0.0.1:8765, POST /api/speak)
-├── run_mira.py            # Launcher: builds, starts sidecar, launches Electron
+├── run_mira.py            # Launcher: installs deps, builds, starts sidecar, launches Electron
+├── server.ts              # Node/Express dev server (Vite middleware in dev)
 ├── package.json           # Node deps & scripts
+├── bun.lock               # Bun lockfile
+├── package-lock.json      # npm lockfile
 ├── .env                   # API keys (NOT committed — create from .env.example)
 ├── .env.example           # Example env template
-├── .gitignore             # excludes .env, node_modules, dist, *.vrm
-├── assets/avatar.vrm      # VRoid avatar (runtime copy of Mira.vrm)
-├── Mira.vrm               # Source VRM file
-├── src/
-│   ├── main/              # Electron main process
-│   │   ├── index.ts       # App wiring (llm/stt/tts/memory/tools/orchestrator)
-│   │   ├── config.ts      # Zod config schema (.env)
-│   │   ├── orchestrator.ts# Turn state machine (listen -> transcribe -> think -> speak)
-│   │   └── llm/           # Providers + system prompt
-│   ├── renderer/          # Electron renderer (UI + avatar + audio)
-│   │   ├── main.ts        # Renderer entry; wires IPC -> AudioPlayer/AvatarStage/MicRecorder
-│   │   ├── audio.ts       # AudioPlayer: AudioContext/AnalyserNode playback
-│   │   ├── avatar.ts      # AvatarStage: Three.js + VRM lip-sync
-│   │   ├── index.html     # UI + inline CSS
-│   │   └── mic.ts         # MicRecorder: MediaRecorder + VAD
-│   ├── voice/
-│   │   ├── tts.ts         # EdgeTts: proxies to FastAPI sidecar POST /api/speak
-│   │   ├── speech.ts      # SpeechPipeline: ordered synthesis + playback
-│   │   ├── sentence.ts    # SentenceSplitter: splits LLM stream into utterances
-│   │   └── stt.ts         # STT provider
-│   ├── shared/ipc.ts      # IPC event types
-│   ├── memory/            # better-sqlite3 store
-│   └── tools/             # Tool registry (youtube, vision, system)
+├── .gitignore             # excludes .env, node_modules, dist, *.vrm, logs
+├── tsconfig.node.json     # Node/TypeScript config
+├── tsconfig.renderer.json # Renderer/TypeScript config
+├── vite.config.ts         # Vite build config
+├── metadata.json          # App metadata
+├── Mira.vrm               # Source VRM avatar file
+├── assets/                # Avatar + scene images (runtime)
+│   ├── avatar.vrm         # Runtime copy of Mira.vrm
+│   ├── mira_full_*.jpg    # Avatar expression frames
+│   └── scene_*.jpg        # Background scenes
+├── data/                  # Local memory store
+│   └── memory.json
+├── public/                # Public assets
+│   └── assets/aistudio/
 ├── dist/                  # Build output (not committed)
 ├── node_modules/          # npm deps (not committed)
-└── dist/                  # Vite build output (not committed)
+└── src/
+    ├── main/              # Electron main process
+    │   ├── index.ts       # App wiring (llm/stt/tts/memory/tools/orchestrator)
+    │   ├── config.ts      # Zod config schema (.env)
+    │   ├── orchestrator.ts# Turn state machine (listen -> transcribe -> think -> speak)
+    │   ├── window.ts      # BrowserWindow creation & management
+    │   ├── preload.ts     # Preload script (contextBridge IPC)
+    │   ├── hotkeys.ts     # Global hotkeys (Ctrl+Space, Ctrl+Alt+M, Ctrl+Alt+Q)
+    │   ├── confirm.ts     # Confirmation dialogs
+    │   └── llm/           # LLM providers + system prompt
+    │       ├── index.ts   # LLM provider factory
+    │       ├── prompt.ts  # System prompt (Hinglish)
+    │       ├── types.ts   # LLM types
+    │       ├── openai.ts  # OpenAI-compatible provider
+    │       ├── gemini.ts  # Gemini provider
+    │       └── sse.ts     # SSE streaming helper
+    ├── renderer/          # Electron renderer (UI + avatar + audio)
+    │   ├── main.ts        # Renderer entry; wires IPC -> AudioPlayer/AvatarStage/MicRecorder
+    │   ├── index.html     # UI + inline CSS
+    │   ├── audio.ts       # AudioPlayer: AudioContext/AnalyserNode playback
+    │   ├── avatar.ts      # AvatarStage: Three.js + VRM lip-sync
+    │   ├── mic.ts         # MicRecorder: MediaRecorder + VAD
+    │   ├── voice-queue.ts # Voice playback queue (no overlapping)
+    │   └── web-bridge.ts  # Web bridge for renderer <-> main IPC
+    ├── voice/             # Voice pipeline
+    │   ├── tts.ts         # EdgeTts: proxies to FastAPI sidecar POST /api/speak
+    │   ├── speech.ts      # SpeechPipeline: ordered synthesis + playback
+    │   ├── sentence.ts    # SentenceSplitter: splits LLM stream into utterances
+    │   └── stt.ts         # STT provider
+    ├── shared/            # Shared types
+    │   └── ipc.ts         # IPC event types
+    ├── memory/            # better-sqlite3 store
+    │   ├── store.ts       # MemoryStore: CRUD + FTS5 search
+    │   ├── extractor.ts   # Memory extraction from conversation
+    │   └── retrieve.ts    # Memory retrieval
+    └── tools/             # Tool registry
+        ├── registry.ts    # Tool registry
+        ├── definitions.ts # Tool definitions (Zod schemas)
+        ├── system.ts      # System tools
+        ├── vision.ts      # Vision tools
+        └── youtube.ts     # YouTube tools
 ```
 
 ## TTS Endpoint (`POST /api/speak`)
@@ -109,13 +144,21 @@ python run_mira.py
 
 ### Dev mode
 ```powershell
-npm run dev   # Vite + Electron
+npm run dev   # esbuild server + Vite middleware
 ```
 
 ### Build only
 ```powershell
-npm run build
+npm run build   # Vite build + esbuild server bundle + typecheck
 ```
+
+### Scripts
+| Script | Description |
+|--------|-------------|
+| `npm run dev` | Bundle server with esbuild and run with Vite middleware |
+| `npm run build` | Vite production build + esbuild server bundle + typecheck |
+| `npm run start` | Production: bundle server and run with NODE_ENV=production |
+| `npm run typecheck` | Type-check Node and renderer configs |
 
 ## Controls
 
@@ -123,23 +166,9 @@ npm run build
 - **Ctrl+Alt+M**: toggle click-through
 - **Ctrl+Alt+Q**: quit
 
-## Key Files Changed (this TTS replacement)
+## Environment Variables
 
-| File | Change |
-|------|--------|
-| `tts_server.py` | FastAPI sidecar, `POST /api/speak`, `edge_tts.Communicate(voice="hi-IN-SwaraNeural")` |
-| `src/voice/tts.ts` | Proxies renderer to sidecar |
-| `src/main/config.ts` | `TTS_VOICE` default → `hi-IN-SwaraNeural` |
-| `src/main/llm/prompt.ts` | Short Hinglish replies, Devanagari + Latin, natural pauses |
-| `src/renderer/audio.ts` | Stop overlapping audio before new reply |
-| `src/renderer/avatar.ts` | `AnalyserNode` → VRM `aa`/`oh`/`ih`, reset to `0` on end/error |
-| `.gitignore` | Exclude `.env`, `node_modules`, `dist`, `*.vrm` |
-
-## Verification
-
-Tested `POST /api/speak` with `"अरे सुनो, आज dinner में क्या खाया तुमने?"`:
-- Status `200`, `content-type: audio/mpeg`, 24768 bytes, valid MP3 header (`fff364c4`)
-- Markdown/emoji-only input → `400 {"detail":"Text is empty after speech cleanup."}`
+Copy `.env.example` to `.env` and fill in your LLM API keys. The app works with local Hinglish replies even without API keys.
 
 ## License
 
