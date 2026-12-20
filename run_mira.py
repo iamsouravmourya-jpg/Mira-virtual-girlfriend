@@ -143,7 +143,18 @@ def main() -> int:
         print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
         env = os.environ.copy()
         env["VITE_DEV_SERVER_URL"] = "http://127.0.0.1:3000"
-        proc = subprocess.Popen([npm, "run", "electron:main"], cwd=ROOT, env=env)
+
+        electron_exe = ROOT / "node_modules" / "electron" / "dist" / "electron.exe"
+        electron_bin = ROOT / "node_modules" / ".bin" / ("electron.cmd" if os.name == "nt" else "electron")
+        if os.name == "nt" and electron_exe.exists():
+            electron_cmd = [str(electron_exe), str(ROOT / "dist" / "main" / "index.js")]
+        elif electron_bin.exists():
+            electron_cmd = [str(electron_bin), str(ROOT / "dist" / "main" / "index.js")]
+        else:
+            print("[mira] Error: Electron binary not found. Run npm install.", file=sys.stderr)
+            return 1
+
+        proc = subprocess.Popen(electron_cmd, cwd=ROOT, env=env)
 
         try:
             return proc.wait()
