@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessage, LlmEvent, LlmProvider, ToolSpec } from './types';
-import { sseData } from './sse';
+import { safeJsonParse, sseData } from './sse';
 
 interface Cfg {
   name: string;
@@ -95,7 +95,9 @@ export class OpenAiCompatProvider implements LlmProvider {
     const acc = new Map<number, { id: string; name: string; args: string }>();
     for await (const data of sseData(res)) {
       if (data === '[DONE]') break;
-      const d = (JSON.parse(data) as Chunk).choices?.[0]?.delta;
+      const parsed = safeJsonParse<Chunk>(data);
+      if (!parsed) continue; // malformed/partial chunk: skip, never drop the turn
+      const d = parsed.choices?.[0]?.delta;
       if (!d) continue;
       if (d.content) yield { type: 'text', delta: d.content };
       for (const tc of d.tool_calls ?? []) {
@@ -107,14 +109,20 @@ export class OpenAiCompatProvider implements LlmProvider {
       }
     }
     for (const [, c] of [...acc].sort((a, b) => a[0] - b[0])) {
-      yield { type: 'tool_call', call: { id: c.id || randomUUID(), name: c.name, args: tryJson(c.args) } };
+      if (c.name) yield { type: 'tool_call', call: { id: c.id || randomUUID(), name: c.name, args: tryJson(c.args) } };
     }
     yield { type: 'done' };
   }
 
   private async json(model: string, messages: unknown[], signal: AbortSignal): Promise<string> {
     const res = await this.post({ model, temperature: 0, response_format: { type: 'json_object' }, messages }, signal);
-    return ((await res.json()) as { choices: { message: { content: string } }[] }).choices[0]?.message.content ?? '{}';
+    const body = (await res.json().catch(() => null)) as
+      | { choices?: { message?: { content?: unknown } }[] }
+      | null;
+    const content = body?.choices?.[0]?.message?.content;
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) return content.map((p) => (typeof p === 'string' ? p : '')).join('');
+    return '{}';
   }
 
   completeJson(r: { system: string; user: string; signal: AbortSignal }): Promise<string> {

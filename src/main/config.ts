@@ -1,5 +1,30 @@
-import 'dotenv/config';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
 import { z } from 'zod';
+
+/**
+ * Loads .env reliably no matter the working directory (repo root, dist/, Electron launcher).
+ * Bundled outputs live under dist/main and dist/, so the repo root is two levels up from __dirname.
+ */
+function loadDotEnv(): string {
+  const fromBundle = path.resolve(__dirname, '..', '..');
+  const candidates = [
+    process.env.MIRA_ENV_FILE,
+    path.join(fromBundle, '.env'),
+    path.join(process.cwd(), '.env'),
+  ].filter((p): p is string => typeof p === 'string' && p.length > 0);
+  for (const file of candidates) {
+    if (existsSync(file)) {
+      dotenv.config({ path: file, override: false });
+      return path.dirname(path.resolve(file));
+    }
+  }
+  dotenv.config(); // last resort: standard cwd lookup
+  return process.cwd();
+}
+
+export const REPO_ROOT = loadDotEnv();
 
 const optStr = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().optional());
 const optUrl = z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.string().url().optional());
@@ -7,14 +32,23 @@ const optEnum = <T extends readonly [string, ...string[]]>(vals: T, def: T[numbe
   z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? undefined : v), z.enum(vals).default(def));
 
 const Env = z.object({
-  LLM_PROVIDER: optEnum(['gemini', 'groq', 'openai-compat'] as const, 'gemini'),
+  // Primary chat provider. Both keys can coexist in .env; the secondary is an automatic fallback.
+  LLM_PROVIDER: optEnum(['groq', 'gemini', 'openai-compat'] as const, 'groq'),
   GEMINI_API_KEY: optStr,
   GROQ_API_KEY: optStr,
+  // Optional OpenAI-compatible custom endpoint (LLM_PROVIDER=openai-compat).
   LLM_API_KEY: optStr,
   LLM_BASE_URL: optUrl,
   LLM_MODEL: optStr,
+  // Provider-specific overrides (safe active-model defaults are baked in if unset).
+  GROQ_BASE_URL: optUrl,
+  GROQ_MODEL: optStr,
+  GEMINI_BASE_URL: optUrl,
+  GEMINI_MODEL: optStr,
   VISION_MODEL: optStr,
   UTILITY_MODEL: optStr,
+  // Optional direct sidecar URL for the Electron main process (defaults to 127.0.0.1:8765).
+  TTS_ENDPOINT: optUrl,
   STT_PROVIDER: optEnum(['groq', 'local'] as const, 'groq'),
   STT_LOCAL_URL: z.preprocess(
     (v) => (typeof v === 'string' && v.trim() === '' ? undefined : v),

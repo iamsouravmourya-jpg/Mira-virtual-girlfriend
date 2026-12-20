@@ -11,5 +11,5 @@
     "outDir": "dist",
     "noEmit": true
   },
-  "include": ["server.ts", "src/main/config.ts", "src/main/llm", "src/memory", "src/voice", "src/shared"]
+  "include": ["server.ts", "src/main", "src/tools", "src/memory", "src/voice", "src/shared"]
 }

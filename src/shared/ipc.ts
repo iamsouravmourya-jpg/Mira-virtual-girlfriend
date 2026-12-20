@@ -17,12 +17,19 @@ export interface ConfirmRequest {
   timeoutMs: number;
 }
 
+/**
+ * Binary payload shape on the wire. Typed arrays do not reliably survive the
+ * contextBridge in every Electron build, so audio bytes may arrive as a base64
+ * string instead; every consumer normalizes via toAudioBytes()/Buffer.
+ */
+export type WireData = Uint8Array | string;
+
 export interface AudioChunk {
   // one complete MP3 per sentence; empty data + last=true marks end of utterance
   utteranceId: string;
   seq: number;
   mood: Mood;
-  data: Uint8Array;
+  data: WireData;
   last: boolean;
 }
 
@@ -33,6 +40,13 @@ export interface MicResult {
   durationMs: number;
   peakRms: number;
 }
+
+/** mic:audio payload as it crosses the preload bridge: raw bytes OR base64 (dataB64). */
+export type MicWire = Omit<MicResult, 'data'> & {
+  data?: Uint8Array | string;
+  dataB64?: string;
+  auto?: boolean;
+};
 
 export interface SystemStats {
   cpuPct: number;
@@ -57,11 +71,12 @@ export interface MainToRendererEvents {
   'overlay:mode': { clickThrough: boolean };
   'stage:action': { scene?: 'terrace' | 'garden' | 'room'; pose?: 'wave' | 'walk' | 'shy' | 'calm'; walkTo?: number };
   'notice': { level: 'info' | 'error'; message: string };
+  'llm:provider': { label: string; chain?: string[] };
 }
 
 export interface RendererToMainEvents {
   'ui:ready': Record<string, never>;
-  'mic:audio': MicResult & { auto?: boolean };
+  'mic:audio': MicWire;
   'mic:error': { message: string };
   'chat:send': { text: string };
   'chat:stop': Record<string, never>;

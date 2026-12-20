@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { ChatMessage, LlmEvent, LlmProvider, ToolSpec } from './types';
-import { sseData } from './sse';
+import { safeJsonParse, sseData } from './sse';
 
 interface Cfg {
   apiKey: string;
+  baseUrl: string;
   model: string;
   visionModel: string;
   utilityModel: string;
@@ -26,6 +27,7 @@ interface GContent {
 
 interface GResponse {
   candidates?: { content?: { parts?: GPart[] } }[];
+  error?: { code?: number; status?: string; message?: string };
 }
 
 const DROP = new Set(['$schema', 'additionalProperties', 'default', 'examples', '$ref', 'definitions']);
@@ -81,7 +83,7 @@ export class GeminiProvider implements LlmProvider {
   constructor(private readonly c: Cfg) {}
 
   private async post(model: string, method: string, body: unknown, signal: AbortSignal): Promise<Response> {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${method}${
+    const url = `${this.c.baseUrl.replace(/\/$/, '')}/v1beta/models/${model}:${method}${
       method === 'streamGenerateContent' ? '?alt=sse' : ''
     }`;
     const res = await fetch(url, {
@@ -129,7 +131,12 @@ export class GeminiProvider implements LlmProvider {
     );
     const raw: GPart[] = [];
     for await (const data of sseData(res)) {
-      for (const p of (JSON.parse(data) as GResponse).candidates?.[0]?.content?.parts ?? []) {
+      const parsed = safeJsonParse<GResponse>(data);
+      if (!parsed) continue; // malformed/partial SSE chunk: skip, never stall the turn
+      if (parsed.error) {
+        throw new Error(`gemini stream error ${parsed.error.status ?? ''}: ${parsed.error.message ?? 'unknown'}`);
+      }
+      for (const p of parsed.candidates?.[0]?.content?.parts ?? []) {
         raw.push(p);
         if (p.functionCall) {
           yield { type: 'tool_call', call: { id: randomUUID(), name: p.functionCall.name, args: p.functionCall.args ?? {} } };
@@ -152,7 +159,9 @@ export class GeminiProvider implements LlmProvider {
       },
       signal,
     );
-    return ((await res.json()) as GResponse).candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? '{}';
+    const body = (await res.json().catch(() => null)) as GResponse | null;
+    if (body?.error) throw new Error(`gemini error ${body.error.status ?? ''}: ${body.error.message ?? 'unknown'}`);
+    return body?.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') || '{}';
   }
 
   completeJson(r: { system: string; user: string; signal: AbortSignal }): Promise<string> {

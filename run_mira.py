@@ -64,11 +64,11 @@ def ensure_env() -> None:
         print("[mira] Created .env from .env.example — add your API keys in .env if needed.")
 
 
-def start_tts_sidecar() -> subprocess.Popen[bytes] | None:
+def start_tts_sidecar() -> subprocess.Popen | None:
     """Start the local FastAPI edge-tts sidecar on 127.0.0.1:8765 if not already running."""
     health_url = "http://127.0.0.1:8765/health"
     try:
-        with urllib.request.urlopen(health_url, timeout=0.6) as resp:
+        with urllib.request.urlopen(health_url, timeout=0.8) as resp:
             if resp.status == 200:
                 print("[mira] TTS sidecar already running on 127.0.0.1:8765")
                 return None
@@ -81,18 +81,42 @@ def start_tts_sidecar() -> subprocess.Popen[bytes] | None:
         return None
 
     print("[mira] Starting local edge-tts sidecar (127.0.0.1:8765)...")
-    sidecar = subprocess.Popen([sys.executable, str(tts_script)], cwd=ROOT)
-    for _ in range(30):
+    creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
+    sidecar = subprocess.Popen(
+        [sys.executable, str(tts_script)],
+        cwd=ROOT,
+        creationflags=creationflags,
+    )
+    # Wait (up to ~60s) for real readiness before returning; pip may compile deps on first run.
+    deadline = time.time() + 60.0
+    while time.time() < deadline:
         if sidecar.poll() is not None:
-            print("[mira] Warning: TTS sidecar exited early.")
+            print("[mira] Warning: TTS sidecar exited early; voice replies will be unavailable.")
             return None
         try:
-            with urllib.request.urlopen(health_url, timeout=0.5) as resp:
+            with urllib.request.urlopen(health_url, timeout=0.8) as resp:
                 if resp.status == 200:
+                    print("[mira] TTS sidecar ready on 127.0.0.1:8765")
                     return sidecar
         except Exception:
-            time.sleep(0.2)
+            time.sleep(0.4)
+    print("[mira] Warning: TTS sidecar did not become ready in 60s; continuing anyway.")
     return sidecar
+
+
+def stop_process(proc: subprocess.Popen | None, timeout: float = 5.0) -> None:
+    """Terminate a child process tree cleanly (Windows and POSIX)."""
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def main() -> int:
@@ -118,66 +142,57 @@ def main() -> int:
         print("[mira] Warning: assets/avatar.vrm not found. Mira will open without a 3D avatar.")
 
     tts_proc = start_tts_sidecar()
-    if args.dev:
-        print("[mira] Starting Mira in dev mode...")
-        proc = subprocess.Popen([npm, "run", "dev"], cwd=ROOT)
-    else:
-        if needs_build(args.build):
-            print("[mira] Building Mira...")
-            subprocess.run([npm, "run", "build"], cwd=ROOT, check=True)
-
-        print("[mira] Starting Mira server on http://localhost:3000...")
-        server_proc = subprocess.Popen([npm, "run", "start"], cwd=ROOT)
-
-        for _ in range(30):
-            try:
-                with urllib.request.urlopen("http://127.0.0.1:3000/api/health", timeout=0.5) as resp:
-                    if resp.status == 200:
-                        break
-            except Exception:
-                time.sleep(0.2)
-        else:
-            print("[mira] Warning: server did not become ready in time.")
-
-        print("[mira] Launching Mira in Electron...")
-        print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
-        env = os.environ.copy()
-        env["VITE_DEV_SERVER_URL"] = "http://127.0.0.1:3000"
-
-        electron_exe = ROOT / "node_modules" / "electron" / "dist" / "electron.exe"
-        electron_bin = ROOT / "node_modules" / ".bin" / ("electron.cmd" if os.name == "nt" else "electron")
-        if os.name == "nt" and electron_exe.exists():
-            electron_cmd = [str(electron_exe), str(ROOT / "dist" / "main" / "index.js")]
-        elif electron_bin.exists():
-            electron_cmd = [str(electron_bin), str(ROOT / "dist" / "main" / "index.js")]
-        else:
-            print("[mira] Error: Electron binary not found. Run npm install.", file=sys.stderr)
-            return 1
-
-        proc = subprocess.Popen(electron_cmd, cwd=ROOT, env=env)
-
-        try:
+    server_proc: subprocess.Popen | None = None
+    proc: subprocess.Popen | None = None
+    try:
+        if args.dev:
+            print("[mira] Starting Mira in dev mode (web UI on http://localhost:3000)...")
+            proc = subprocess.Popen([npm, "run", "dev"], cwd=ROOT)
             return proc.wait()
-        except KeyboardInterrupt:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-            return 0
-        finally:
-            if server_proc and server_proc.poll() is None:
-                server_proc.terminate()
+        else:
+            if needs_build(args.build):
+                print("[mira] Building Mira...")
+                subprocess.run([npm, "run", "build"], cwd=ROOT, check=True)
+
+            print("[mira] Starting Mira server on http://localhost:3000...")
+            server_proc = subprocess.Popen([npm, "run", "start"], cwd=ROOT)
+
+            server_ready = False
+            deadline = time.time() + 90.0
+            while time.time() < deadline:
                 try:
-                    server_proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    server_proc.kill()
-            if tts_proc and tts_proc.poll() is None:
-                tts_proc.terminate()
-                try:
-                    tts_proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    tts_proc.kill()
+                    with urllib.request.urlopen("http://127.0.0.1:3000/api/health", timeout=0.8) as resp:
+                        if resp.status == 200:
+                            server_ready = True
+                            break
+                except Exception:
+                    time.sleep(0.4)
+            if not server_ready:
+                print("[mira] Warning: server did not become ready in time.")
+
+            print("[mira] Launching Mira in Electron...")
+            print("[mira] Controls: Hold Ctrl+Space (or click Mic / type in chat bar) | Ctrl+Alt+M: toggle click-through | Ctrl+Alt+Q: quit")
+            env = os.environ.copy()
+            env["VITE_DEV_SERVER_URL"] = ""
+
+            electron_exe = ROOT / "node_modules" / "electron" / "dist" / "electron.exe"
+            electron_bin = ROOT / "node_modules" / ".bin" / ("electron.cmd" if os.name == "nt" else "electron")
+            if os.name == "nt" and electron_exe.exists():
+                electron_cmd = [str(electron_exe), str(ROOT / "dist" / "main" / "index.js")]
+            elif electron_bin.exists():
+                electron_cmd = [str(electron_bin), str(ROOT / "dist" / "main" / "index.js")]
+            else:
+                print("[mira] Error: Electron binary not found. Run npm install.", file=sys.stderr)
+                return 1
+
+            proc = subprocess.Popen(electron_cmd, cwd=ROOT, env=env)
+            return proc.wait()
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        stop_process(proc)
+        stop_process(server_proc)
+        stop_process(tts_proc, timeout=3)
 
 
 if __name__ == "__main__":

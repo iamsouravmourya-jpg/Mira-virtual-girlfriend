@@ -88,7 +88,7 @@ export class SentenceSplitter {
     }
     if (final) return s.length;
     if (this.first) {
-      const early = /^[^]{32,}?[,;—]\s/.exec(s); // early clause flush -> lower first-audio latency
+      const early = /^[\s\S]{16,}?[,;:—–]\s/.exec(s); // early clause flush -> lower first-audio latency
       if (early) return early[0].length;
     }
     return -1;

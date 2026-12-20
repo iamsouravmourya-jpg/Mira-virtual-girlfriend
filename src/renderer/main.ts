@@ -32,7 +32,7 @@ const drawViz = (): void => {
   vctx.clearRect(0, 0, viz.width, viz.height);
   if (document.body.dataset.state !== 'speaking' || !player.analyser) return;
   player.analyser.getByteFrequencyData(vbuf);
-  const bars = 12;
+  const bars = 10;
   const gap = 3;
   const bw = (viz.width - gap * (bars - 1)) / bars;
   for (let i = 0; i < bars; i++) {
@@ -53,14 +53,19 @@ const card = $('confirm');
 const cardText = $('confirm-text');
 const chatLog = $('chat-log');
 const actionLog = $('action-log');
+const stateText = $('state-text');
 const statePill = $('state-pill');
 const wakeBtn = $('wake-btn');
+const panelBtn = $('panel-btn');
+const sheet = $('sheet');
 const minBtn = $('min-btn');
 const maxBtn = $('max-btn');
 const clockEl = $('clock');
 const stopBtn = $<HTMLButtonElement>('stop-btn');
 const stageWrap = $('stage-wrap');
 const vrmInput = $<HTMLInputElement>('vrm-file');
+const llmBadge = $('llm-badge');
+const ctInd = $('ct-ind');
 
 const tabChat = $('tab-chat');
 const tabSys = $('tab-sys');
@@ -71,6 +76,7 @@ const clearBtn = $('clear-chat');
 let bubbleTimer = 0;
 let pending: string | null = null;
 let wakeEnabled = true;
+let micInitError: string | null = null;
 
 const setTab = (tab: 'chat' | 'sys'): void => {
   const isChat = tab === 'chat';
@@ -135,12 +141,12 @@ const notice = (message: string): void => {
 };
 
 const STATE_LABELS: Record<AssistantState, string> = {
-  idle: 'Ready · Click ground to walk',
-  listening: 'Listening...',
-  transcribing: 'Understanding...',
-  thinking: 'Thinking...',
-  acting: 'Acting...',
-  speaking: 'Speaking...',
+  idle: 'Idle',
+  listening: 'Listening',
+  transcribing: 'Understanding',
+  thinking: 'Thinking',
+  acting: 'Acting',
+  speaking: 'Speaking',
 };
 
 const unlockAudioOnce = (): void => {
@@ -152,6 +158,7 @@ window.addEventListener('keydown', unlockAudioOnce, { once: true, passive: true 
 void stage
   .load('avatar.vrm')
   .then((mode) => {
+    document.body.dataset.vrm = mode === 'vrm' ? 'on' : 'off';
     if (mode === 'vrm') appendLog('Loaded 3D avatar: avatar.vrm', true);
     else appendLog('Full-body scenic stage active (click ground to walk, or load any .vrm file)', true);
   })
@@ -164,7 +171,10 @@ const loadVrmFile = (file: File): void => {
   }
   void stage
     .loadFile(file)
-    .then(() => appendLog(`Loaded custom VRM: ${file.name}`, true))
+    .then(() => {
+      document.body.dataset.vrm = 'on';
+      appendLog(`Loaded custom VRM: ${file.name}`, true);
+    })
     .catch((err: unknown) => notice(`VRM load error: ${String(err)}`));
 };
 
@@ -197,15 +207,33 @@ vrmInput.onchange = (): void => {
 void mic
   .init()
   .then(() => {
+    micInitError = null;
     mic.setHandsFree(wakeEnabled, (result) => window.mira.send('mic:audio', result));
     appendLog('Microphone ready (wake word "Mira")', true);
   })
-  .catch((e: unknown) => window.mira.send('mic:error', { message: `Microphone: ${String(e)}` }));
+  .catch((e: unknown) => {
+    micInitError = `Microphone: ${String(e)}`;
+    window.mira.send('mic:error', { message: micInitError });
+    notice(micInitError);
+  });
 
-window.mira.on('mic:start', () => mic.start());
+window.mira.on('mic:start', () => {
+  player.unlock();
+  const err = mic.start();
+  if (err) {
+    const msg = micInitError ?? err;
+    window.mira.send('mic:error', { message: msg });
+    notice(msg);
+  }
+});
 window.mira.on('mic:stop', ({ turnId }) => {
   void mic.stop(turnId).then((r) => {
     if (r) window.mira.send('mic:audio', r);
+    else {
+      const msg = mic.initError ?? 'Mic: recording stopped without audio — try again.';
+      window.mira.send('mic:error', { message: msg });
+      notice(msg);
+    }
   });
 });
 window.mira.on('audio:chunk', (c) => {
@@ -229,13 +257,22 @@ window.mira.on('stage:action', (act) => {
 });
 window.mira.on('state:change', ({ state }) => {
   document.body.dataset.state = state;
-  statePill.textContent = STATE_LABELS[state];
+  stateText.textContent = STATE_LABELS[state];
+  statePill.title = STATE_LABELS[state];
   const busy = state === 'thinking' || state === 'speaking' || state === 'acting' || state === 'transcribing';
   stopBtn.disabled = !busy;
   if (state === 'idle') {
     stage.resetMouth();
     mic.setPaused(false);
   }
+});
+window.mira.on('llm:provider', (p) => {
+  llmBadge.textContent = p.label;
+  if (p.chain && p.chain.length > 1) llmBadge.title = `Fallback chain: ${p.chain.join(' -> ')}`;
+});
+window.mira.on('overlay:mode', ({ clickThrough }) => {
+  document.body.dataset.ct = clickThrough ? 'on' : 'off';
+  ctInd.textContent = clickThrough ? 'Click-Through: ON (Ctrl+Alt+M)' : 'Click-Through: OFF (Ctrl+Alt+M)';
 });
 window.mira.on('notice', (n) => notice(n.message));
 window.mira.on('action:log', (e) => appendLog(e.text, e.ok));
@@ -244,6 +281,7 @@ window.mira.on('transcript', ({ role, text }) => {
   if (role === 'assistant') {
     bubble.textContent = text;
     bubble.classList.add('show');
+    bubble.scrollTop = bubble.scrollHeight;
     clearTimeout(bubbleTimer);
     bubbleTimer = window.setTimeout(() => bubble.classList.remove('show'), 7500);
   }
@@ -294,8 +332,13 @@ wakeBtn.onclick = (): void => {
   wakeEnabled = !wakeEnabled;
   mic.setHandsFree(wakeEnabled);
   wakeBtn.classList.toggle('active', wakeEnabled);
-  wakeBtn.textContent = wakeEnabled ? 'Wake Word On' : 'Wake Word Off';
+  wakeBtn.textContent = wakeEnabled ? 'Wake On' : 'Wake Off';
   appendLog(wakeEnabled ? 'Wake word "Mira" enabled' : 'Wake word disabled');
+};
+
+panelBtn.onclick = (): void => {
+  sheet.hidden = !sheet.hidden;
+  panelBtn.classList.toggle('active', !sheet.hidden);
 };
 
 minBtn.onclick = (): void => {
@@ -326,14 +369,44 @@ chatForm.addEventListener('submit', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (e.ctrlKey && e.code === 'Space') {
-    e.preventDefault();
-    player.unlock();
-    window.mira.send('mic:toggle', {});
-  } else if (e.key === 'Escape') {
+  if (e.key === 'Escape') {
     window.mira.send('chat:stop', {});
   }
 });
+
+/**
+ * Interactive-surface tracker for Click-Through Mode. While the overlay ignores mouse
+ * events (forward:true), only mousemove is delivered to this page — pointerenter/leave
+ * never fire, which is why hovering previously failed to re-enable clicks. Hit-testing
+ * document.elementFromPoint on every forwarded mousemove is reliable, and the leave
+ * side is debounced ~120ms so an in-progress click never loses its target.
+ */
+const INTERACTIVE_SELECTOR = '[data-interactive], button, input, textarea, select, a[href], #topbar, #bar, #sheet, #bubble, #confirm';
+let hoverInteractive = false;
+let interactiveLeaveTimer = 0;
+
+window.addEventListener(
+  'mousemove',
+  (e) => {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const hit = Boolean(el?.closest(INTERACTIVE_SELECTOR));
+    if (hit) {
+      clearTimeout(interactiveLeaveTimer);
+      if (!hoverInteractive) {
+        hoverInteractive = true;
+        window.mira.send('ui:interactive', { interactive: true });
+      }
+    } else if (hoverInteractive) {
+      clearTimeout(interactiveLeaveTimer);
+      interactiveLeaveTimer = window.setTimeout(() => {
+        hoverInteractive = false;
+        window.mira.send('ui:interactive', { interactive: false });
+      }, 120);
+    }
+  },
+  { passive: true },
+);
+window.addEventListener('pointerdown', (): void => clearTimeout(interactiveLeaveTimer), { passive: true });
 
 const updateClock = (): void => {
   clockEl.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

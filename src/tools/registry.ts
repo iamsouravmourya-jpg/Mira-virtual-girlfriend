@@ -24,6 +24,34 @@ export interface TurnState {
   toolCalls: number;
   visionCalls: number;
   seen: Set<string>;
+  /** The CURRENT user message for this turn; used by the side-effect intent guard. */
+  userText: string;
+  /** How many open/launch actions already ran this turn (hard cap: 1). */
+  openActions: number;
+}
+
+/** Intent kinds gated to the CURRENT user message (never history, memory, or assistant text). */
+export type IntentKind = 'youtube' | 'open';
+
+const INTENT_PATTERNS: Record<IntentKind, RegExp[]> = {
+  // Explicit asks to open/play media: a media noun OR a play-verb, in Roman Hinglish or Devanagari.
+  youtube: [
+    /\b(youtube|yt|video|videos|song|songs|gaana|gana|music|movie|trailer|clip)\b/i,
+    /\b(play|playing|laga|lagao|lagado|baja|bajao|chalao|chala|pause|resume|rok|roko)\b/i,
+    /(यूट्यूब|वीडियो|गाना|गाने|गीत|मूवी|लगाओ|बजाओ|चलाओ|रोको|रोक)/,
+  ],
+  // Explicit asks to open an app/site/window.
+  open: [
+    /\b(open|launch|start|run|show|khol|kholo|kholna|chalao|chala|dikhao)\b/i,
+    /(खोलो|खोलना|दिखाओ|शुरू)/,
+  ],
+};
+
+/** True only when the CURRENT user message explicitly requests this kind of action. */
+export function currentTurnIntentMatches(userText: string, kind: IntentKind): boolean {
+  const text = userText.trim();
+  if (!text) return false;
+  return INTENT_PATTERNS[kind].some((re) => re.test(text));
 }
 
 export interface ConfirmGateLike {
@@ -56,6 +84,10 @@ export interface ToolSpecInput<S extends z.ZodTypeAny> {
   tier: Tier | ((args: z.infer<S>) => Tier);
   describe(args: z.infer<S>): string; // text shown in the confirmation card (trusted, code-generated)
   run(args: z.infer<S>, ctx: ToolContext): Promise<ToolOutput>;
+  /** When set, the tool only runs if the CURRENT user message explicitly asks for this intent. */
+  intentKind?: IntentKind;
+  /** When true, at most ONE such action may run per turn (open/launch dedupe). */
+  opensUi?: boolean;
 }
 
 export interface RegisteredTool {
@@ -63,6 +95,8 @@ export interface RegisteredTool {
   readonly description: string;
   readonly jsonSchema: Record<string, unknown>;
   readonly sideEffect: SideEffect;
+  readonly intentKind?: IntentKind;
+  readonly opensUi?: boolean;
   parse(raw: unknown): { ok: true; args: unknown } | { ok: false; error: string };
   tier(args: unknown): Tier;
   describe(args: unknown): string;
@@ -75,6 +109,8 @@ export function defineTool<S extends z.ZodTypeAny>(d: ToolSpecInput<S>): Registe
     name: d.name,
     description: d.description,
     sideEffect: d.sideEffect,
+    intentKind: d.intentKind,
+    opensUi: d.opensUi,
     jsonSchema: ((zodToJsonSchema as unknown) as (schema: unknown, opts: Record<string, unknown>) => Record<string, unknown>)(d.schema, { target: 'openApi3', $refStrategy: 'none' }),
     parse: (raw) => {
       // tryJson() returns null on malformed tool JSON; reject explicitly before any undefined -> {} fallback.
@@ -113,6 +149,9 @@ export class ToolRegistry {
   async execute(call: ToolCall, turn: TurnState, deps: ToolDeps): Promise<ToolOutput> {
     const tool = this.byName.get(call.name);
     if (!tool) return fail(`Unknown tool ${call.name}.`);
+    if (turn.signal.aborted) {
+      return fail('Turn was cancelled; pending actions were dropped.');
+    }
     if (++turn.toolCalls > MAX_TOOL_CALLS) {
       return fail('Tool budget for this turn is exhausted. Tell the user what is done so far.');
     }
@@ -122,6 +161,21 @@ export class ToolRegistry {
     const fp = `${call.name}:${JSON.stringify(call.args)}`;
     if (turn.seen.has(fp)) return fail('Identical call already made this turn; do not repeat it.');
     turn.seen.add(fp);
+
+    // Current-turn intent guard: side-effecting open/play actions never replay from
+    // prior turns, assistant history, or memory — only from the live user message.
+    if (tool.intentKind && !currentTurnIntentMatches(turn.userText, tool.intentKind)) {
+      return fail(
+        'Blocked: this action only runs when the user\'s CURRENT message explicitly asks to open/play it. Do not retry; just tell the user to ask again.',
+      );
+    }
+    // At most one open/launch action per turn, even with differing arguments.
+    if (tool.opensUi) {
+      if (turn.openActions >= 1) {
+        return fail('Only one open/play action runs per turn. Continue the conversation instead.');
+      }
+      turn.openActions++;
+    }
 
     const parsed = tool.parse(call.args);
     if (!parsed.ok) return fail(`Invalid arguments: ${parsed.error}`);

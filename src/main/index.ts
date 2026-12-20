@@ -2,7 +2,7 @@ import { app, globalShortcut, ipcMain } from 'electron';
 import { appendFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig } from './config';
+import { loadConfig, REPO_ROOT } from './config';
 import { OverlayWindow } from './window';
 import { ConfirmGate } from './confirm';
 import { registerHotkeys } from './hotkeys';
@@ -26,26 +26,36 @@ void app.whenReady().then(() => {
   const cfg = loadConfig();
   const userData = app.getPath('userData');
   const log = (m: string): void => console.log(`[mira] ${m}`);
+  log(`repo root resolved: ${REPO_ROOT}`);
 
   const memory = new MemoryStore(path.join(userData, 'memory.db'));
   memory.prune();
-  const llm = createLlm(cfg);
+  const stack = createLlm(cfg, log);
+  const llm = stack.provider;
+  log(`LLM chain: ${stack.chain.join(' -> ')} (primary badge: ${stack.label})`);
   const stt: SttProvider =
     cfg.STT_PROVIDER === 'groq'
-      ? new OpenAiCompatStt({
-          baseUrl: 'https://api.groq.com/openai/v1',
-          apiKey: cfg.GROQ_API_KEY,
-          model: 'whisper-large-v3-turbo',
-        })
-      : new OpenAiCompatStt({ baseUrl: cfg.STT_LOCAL_URL, model: cfg.STT_LOCAL_MODEL });
+      ? cfg.GROQ_API_KEY
+        ? new OpenAiCompatStt({
+            baseUrl: 'https://api.groq.com/openai/v1',
+            apiKey: cfg.GROQ_API_KEY,
+            model: 'whisper-large-v3-turbo',
+            fallbackModel: 'whisper-large-v3',
+            log,
+          })
+        : new OpenAiCompatStt({ baseUrl: cfg.STT_LOCAL_URL, model: cfg.STT_LOCAL_MODEL, log })
+      : new OpenAiCompatStt({ baseUrl: cfg.STT_LOCAL_URL, model: cfg.STT_LOCAL_MODEL, log });
   const tts = new EdgeTts({
     voice: cfg.TTS_VOICE,
     voiceHi: cfg.TTS_VOICE_HI,
     ratePct: cfg.TTS_RATE_PCT,
     pitchHz: cfg.TTS_PITCH_HZ,
+    endpoint: cfg.TTS_ENDPOINT,
+    log,
   });
 
   const overlay = new OverlayWindow();
+  overlay.send('llm:provider', { label: stack.label, chain: stack.chain });
   const gate = new ConfirmGate(overlay);
   const youtube = new YouTubeController(
     path.join(userData, 'browser-profile'),
@@ -82,6 +92,7 @@ void app.whenReady().then(() => {
   on('mic:audio', (m) => orch.onMicAudio(m));
   on('mic:error', (m) => overlay.send('notice', { level: 'error', message: m.message }));
   on('chat:send', (m) => orch.onTextInput(m.text));
+  on('chat:stop', () => orch.cancel('cancel'));
   on('mic:toggle', () => orch.toggleMic());
   on('ui:focus', (m) => overlay.setInputFocus(m.focusable));
   on('ui:quit', () => app.quit());
@@ -121,7 +132,11 @@ void app.whenReady().then(() => {
   on('confirm:response', (m) => gate.respond(m.id, m.approved));
   on('ui:interactive', (m) => overlay.setHover(m.interactive));
   on('audio:level', () => undefined);
-  on('ui:ready', () => log('renderer ready'));
+  on('ui:ready', () => {
+    log('renderer ready');
+    overlay.send('llm:provider', { label: stack.label, chain: stack.chain });
+    overlay.send('overlay:mode', { clickThrough: overlay.isClickThrough() }); // sync the topbar badge state
+  });
 
   const unhook = registerHotkeys({
     pttDown: () => orch.onPttDown(),

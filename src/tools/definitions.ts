@@ -84,10 +84,13 @@ export function buildTools(): RegisteredTool[] {
   return [
     defineTool({
       name: 'play_youtube',
-      description: 'Search YouTube and start playing the first real video result in the browser.',
+      description:
+        'Search YouTube and start playing the first real video result in the browser. Only call this when the user\'s CURRENT message explicitly asks to open/play a video or song.',
       schema: z.object({ query: z.string().min(1).max(120) }),
       sideEffect: 'local',
       tier: 'safe',
+      intentKind: 'youtube',
+      opensUi: true,
       describe: (a) => `Play "${a.query}" on YouTube`,
       async run(a, ctx) {
         await ctx.deps.youtube.play(a.query, ctx.turn.signal);
@@ -96,10 +99,12 @@ export function buildTools(): RegisteredTool[] {
     }),
     defineTool({
       name: 'youtube_control',
-      description: 'Play, pause or toggle the YouTube video that is currently open.',
+      description:
+        'Play, pause or toggle the YouTube video that is currently open. Only call this when the user\'s CURRENT message explicitly asks for playback control.',
       schema: z.object({ action: z.enum(['play', 'pause', 'toggle']) }),
       sideEffect: 'local',
       tier: 'safe',
+      intentKind: 'youtube',
       describe: (a) => `YouTube ${a.action}`,
       async run(a, ctx) {
         const r = await ctx.deps.youtube.control(a.action);
@@ -108,10 +113,13 @@ export function buildTools(): RegisteredTool[] {
     }),
     defineTool({
       name: 'open_app',
-      description: 'Open an allowlisted app or website by name (e.g. notepad, calculator, vscode, spotify, gmail).',
+      description:
+        'Open an allowlisted app or website by name (e.g. notepad, calculator, vscode, spotify, gmail). Only call this when the user\'s CURRENT message explicitly asks to open/launch it.',
       schema: z.object({ nameOrPath: z.string().min(1).max(200) }),
       sideEffect: 'local',
       tier: 'safe',
+      intentKind: 'open',
+      opensUi: true,
       describe: (a) => `Open ${a.nameOrPath}`,
       async run(a, ctx) {
         try {

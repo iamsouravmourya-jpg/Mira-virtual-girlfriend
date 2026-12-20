@@ -64,6 +64,8 @@ interface JsonState {
   episodes: Episode[];
 }
 
+const TOOL_CALL_LIKE = /"(?:tool_calls|functionCall|tool_call_id)"\s*:|<tool_call>|```tool/i;
+
 export class MemoryStore {
   private readonly jsonFile: string;
   private jsonState: JsonState;
@@ -100,6 +102,8 @@ export class MemoryStore {
     const key = normalizeKey(i.key);
     const value = i.value.replace(/\s+/g, ' ').trim().slice(0, 500);
     if (!value) throw new Error('empty memory value');
+    // Defense in depth: executable tool-call payloads must never be persisted into memory.json.
+    if (TOOL_CALL_LIKE.test(value)) throw new Error('rejected: memory value looks like an executable tool-call payload');
     const conf = Math.min(1, Math.max(0, i.confidence));
     const now = Date.now();
 
@@ -179,6 +183,8 @@ export class MemoryStore {
   }
 
   addEpisode(summary: string): void {
+    // Episodes are conversation summaries; tool-call transcripts are executable replay vectors, so skip them.
+    if (TOOL_CALL_LIKE.test(summary)) return;
     this.jsonState.episodes.push({ id: this.jsonState.nextEpId++, summary: summary.slice(0, 280), created_at: Date.now() });
     this.saveJson();
   }

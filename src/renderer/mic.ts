@@ -1,5 +1,8 @@
 import type { MicResult } from '../shared/ipc';
 
+/** Negotiated in order; the first type MediaRecorder actually supports wins. */
+const MIME_CANDIDATES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', ''];
+
 export class MicRecorder {
   private stream: MediaStream | null = null;
   private analyser: AnalyserNode | null = null;
@@ -17,8 +20,12 @@ export class MicRecorder {
   private vadSpeechTicks = 0;
   private vadSilenceMs = 0;
   private onAuto: ((r: MicResult & { auto: true }) => void) | null = null;
+  private lastError: string | null = null;
 
   async init(): Promise<void> {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error('Microphone API unavailable in this window (secure context missing).');
+    }
     // AEC/NS/AGC on: first line of defence against speaker -> mic feedback
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -28,6 +35,27 @@ export class MicRecorder {
     analyser.fftSize = 1024;
     ctx.createMediaStreamSource(this.stream).connect(analyser);
     this.analyser = analyser;
+    this.lastError = null;
+  }
+
+  get initError(): string | null {
+    return this.lastError;
+  }
+
+  /** Creates a recorder with the first supported MIME type; returns an error string when impossible. */
+  private createRecorder(): { rec: MediaRecorder | null; error: string | null } {
+    if (!this.stream) return { rec: null, error: 'Microphone stream is not open (init failed).' };
+    for (const mime of MIME_CANDIDATES) {
+      try {
+        const rec = mime
+          ? new MediaRecorder(this.stream, { mimeType: mime, audioBitsPerSecond: 32_000 })
+          : new MediaRecorder(this.stream);
+        return { rec, error: null };
+      } catch {
+        /* try the next candidate */
+      }
+    }
+    return { rec: null, error: 'MediaRecorder could not start with any supported audio format.' };
   }
 
   setHandsFree(enabled: boolean, onAuto?: (r: MicResult & { auto: true }) => void): void {
@@ -89,12 +117,17 @@ export class MicRecorder {
 
   private startVadCapture(): void {
     if (!this.stream) return;
+    const { rec, error } = this.createRecorder();
+    if (!rec) {
+      this.lastError = error;
+      return;
+    }
     this.vadRecording = true;
     this.vadSilenceMs = 0;
     this.chunks = [];
     this.peak = 0.03;
     this.t0 = performance.now();
-    this.rec = new MediaRecorder(this.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32_000 });
+    this.rec = rec;
     this.rec.ondataavailable = (e): void => {
       if (e.data.size) this.chunks.push(e.data);
     };
@@ -107,6 +140,7 @@ export class MicRecorder {
     if (!rec || rec.state === 'inactive') return;
     rec.onstop = async (): Promise<void> => {
       const data = new Uint8Array(await new Blob(this.chunks, { type: 'audio/webm' }).arrayBuffer());
+      if (data.byteLength === 0) return; // nothing captured: never send STT an empty payload
       const result: MicResult & { auto: true } = {
         turnId: crypto.randomUUID(),
         mime: 'audio/webm',
@@ -120,8 +154,17 @@ export class MicRecorder {
     rec.stop();
   }
 
-  start(): void {
-    if (!this.stream || !this.analyser) return;
+  /** Click-to-toggle start. Returns a human-readable error string, or null on success. */
+  start(): string | null {
+    if (!this.stream || !this.analyser) {
+      return this.lastError ?? 'Microphone is not ready (permission denied or no input device).';
+    }
+    const created = this.createRecorder();
+    if (!created.rec) {
+      this.lastError = created.error;
+      return created.error;
+    }
+    this.lastError = null;
     this.manualActive = true;
     if (this.vadRecording && this.rec && this.rec.state !== 'inactive') {
       this.vadRecording = false;
@@ -132,7 +175,7 @@ export class MicRecorder {
     this.chunks = [];
     this.peak = 0;
     this.t0 = performance.now();
-    this.rec = new MediaRecorder(this.stream, { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: 32_000 });
+    this.rec = created.rec;
     this.rec.ondataavailable = (e): void => {
       if (e.data.size) this.chunks.push(e.data);
     };
@@ -143,20 +186,28 @@ export class MicRecorder {
       for (const v of this.td) s += v * v;
       this.peak = Math.max(this.peak, Math.sqrt(s / this.td.length));
     }, 30);
+    return null;
   }
 
+  /** Stops the click-to-toggle recording; resolves null when nothing usable was captured. */
   stop(turnId: string): Promise<MicResult | null> {
     this.manualActive = false;
+    clearInterval(this.meter);
     return new Promise((resolve) => {
       const rec = this.rec;
       if (!rec || rec.state === 'inactive') {
+        this.lastError = 'Recording was never started.';
         resolve(null);
         return;
       }
       rec.onstop = async (): Promise<void> => {
-        clearInterval(this.meter);
         const data = new Uint8Array(await new Blob(this.chunks, { type: 'audio/webm' }).arrayBuffer());
-        resolve({ turnId, mime: 'audio/webm', data, durationMs: performance.now() - this.t0, peakRms: this.peak });
+        if (data.byteLength === 0) {
+          this.lastError = 'Recording captured no audio (blob empty) — check the mic input device.';
+          resolve(null);
+          return;
+        }
+        resolve({ turnId, mime: rec.mimeType || 'audio/webm', data, durationMs: performance.now() - this.t0, peakRms: this.peak });
       };
       rec.stop();
     });

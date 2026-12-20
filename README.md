@@ -9,22 +9,24 @@ A free, fully local TTS-powered VRoid (`.vrm`) avatar desktop companion built wi
 | Shell | Electron |
 | Language | TypeScript |
 | Build | Vite + `esbuild` + `tsc` |
-| 3D Avatar | Three.js + `@pixiv/three-vrm` (VRM 1.0) |
-| TTS | `edge-tts` (Python FastAPI sidecar, `hi-IN-SwaraNeural`) |
-| STT | Groq Whisper or local faster-whisper |
-| LLM | Groq / Gemini (OpenAI-compatible) |
-| Memory | better-sqlite3 (SQLite + FTS5) |
-| UI | Vanilla JS/TS (no React/Vue) |
+| 3D Avatar | Three.js + `@pixiv/three-vrm` (VRM 1.0), auto-framed full-portrait camera |
+| TTS | `edge-tts` (Python FastAPI sidecar, `hi-IN-SwaraNeural`) + Node `msedge-tts` for browser mode |
+| STT | Groq Whisper (`whisper-large-v3-turbo`) or local faster-whisper |
+| LLM | Groq primary → Gemini automatic fallback → built-in local Hinglish replies |
+| Memory | Portable JSON store (`data/memory.json` server-side, Electron `userData`), no native modules |
+| UI | Vanilla HTML/CSS/TS glassmorphism overlay (no React/Vue) |
 
 ## Features
 
-- **Completely free TTS** — `edge-tts` sidecar, no API keys, no paid providers, no fallbacks.
+- **Free TTS** — `edge-tts` sidecar, no API keys, no paid providers.
 - **Hindi/Hinglish female voice** — `hi-IN-SwaraNeural`, default rate `-4%`, pitch `+3Hz`.
-- **VRoid lip-sync** — Web Audio API `AnalyserNode` drives VRM mouth expressions (`aa`/`oh`/`ih`) in real time.
+- **VRoid lip-sync** — Web Audio API `AnalyserNode` drives VRM mouth expressions (`aa`/`oh`/`ih`) with idle decay.
 - **No overlapping voices** — playback stops/cleans up before a new reply starts.
-- **Speech-text cleanup** — markdown, code blocks, URLs, and emojis stripped before synthesis.
-- **Natural Hinglish LLM prompt** — short (1–2 line) replies, Devanagari Hindi + Latin English, natural `,`/`...` pauses.
-- **Local-first** — runs entirely on your machine; only LLM calls go to an API.
+- **Speech-text cleanup** — markdown, code blocks, URLs, emojis, and control characters stripped before synthesis.
+- **Provider fallback chain** — Groq → Gemini → canned local Hinglish replies; a provider is retried elsewhere on missing model, HTTP 401/404/429/5xx, timeout, or empty stream. Partial replies are never duplicated across providers.
+- **Auto-framed VRM** — bounding-box + head/hips bone framing keeps the full portrait in frame at every window size.
+- **Glass overlay UI** — floating status bar (state pill, provider badge, click-through indicator), subtitle bubble, and bottom chat dock; empty space stays non-blocking.
+- **Local-first** — runs entirely on your machine; only LLM/STT calls go to an API.
 
 ## Project Structure
 
@@ -59,17 +61,18 @@ mira/
     │   ├── index.ts       # App wiring (llm/stt/tts/memory/tools/orchestrator)
     │   ├── config.ts      # Zod config schema (.env)
     │   ├── orchestrator.ts# Turn state machine (listen -> transcribe -> think -> speak)
-    │   ├── window.ts      # BrowserWindow creation & management
+    │   ├── window.ts      # BrowserWindow: work-area sizing/DPI clamps, transparent frameless overlay, click-through
     │   ├── preload.ts     # Preload script (contextBridge IPC)
     │   ├── hotkeys.ts     # Global hotkeys (Ctrl+Space, Ctrl+Alt+M, Ctrl+Alt+Q)
     │   ├── confirm.ts     # Confirmation dialogs
     │   └── llm/           # LLM providers + system prompt
-    │       ├── index.ts   # LLM provider factory
+    │       ├── index.ts   # LLM provider chain (Groq → Gemini → local) with timeouts + secret redaction
     │       ├── prompt.ts  # System prompt (Hinglish)
     │       ├── types.ts   # LLM types
-    │       ├── openai.ts  # OpenAI-compatible provider
+    │       ├── openai.ts  # OpenAI-compatible provider (Groq)
     │       ├── gemini.ts  # Gemini provider
-    │       └── sse.ts     # SSE streaming helper
+    │       ├── local.ts   # Offline canned Hinglish replies (terminal fallback)
+    │       └── sse.ts     # Robust SSE streaming helper
     ├── renderer/          # Electron renderer (UI + avatar + audio)
     │   ├── main.ts        # Renderer entry; wires IPC -> AudioPlayer/AvatarStage/MicRecorder
     │   ├── index.html     # UI + inline CSS
@@ -85,8 +88,8 @@ mira/
     │   └── stt.ts         # STT provider
     ├── shared/            # Shared types
     │   └── ipc.ts         # IPC event types
-    ├── memory/            # better-sqlite3 store
-    │   ├── store.ts       # MemoryStore: CRUD + FTS5 search
+    ├── memory/            # portable JSON-backed memory store
+    │   ├── store.ts       # MemoryStore: CRUD + token-overlap search (no native deps)
     │   ├── extractor.ts   # Memory extraction from conversation
     │   └── retrieve.ts    # Memory retrieval
     └── tools/             # Tool registry
@@ -138,7 +141,7 @@ cd Mira-virtual-girlfriend
 # Create .env from template (add your LLM API keys)
 copy .env.example .env
 
-# Launch (installs npm deps, builds, starts TTS sidecar on 8765, launches Electron)
+# Launch (installs npm deps, builds, starts TTS sidecar on 8765, waits for health, launches Electron, cleans up on exit)
 python run_mira.py
 ```
 
@@ -162,13 +165,16 @@ npm run build   # Vite build + esbuild server bundle + typecheck
 
 ## Controls
 
-- Hold **Ctrl+Space** (or click Mic / type in chat bar) to speak to Mira
-- **Ctrl+Alt+M**: toggle click-through
-- **Ctrl+Alt+Q**: quit
+- Hold **Ctrl+Space** (or click Mic / type in the chat dock) to talk to Mira
+- **Ctrl+Alt+M**: toggle click-through (the overlay ignores the mouse except over its glass controls)
+- **Esc**: stop the current reply and playback
+- **Ctrl+Alt+Q**: quit (desktop app)
 
 ## Environment Variables
 
-Copy `.env.example` to `.env` and fill in your LLM API keys. The app works with local Hinglish replies even without API keys.
+Copy `.env.example` to `.env` and fill in your API keys. You may set **both** `GROQ_API_KEY` and `GEMINI_API_KEY` at the same time — `LLM_PROVIDER` picks the primary and the other provider becomes the automatic fallback. Model overrides (`GROQ_MODEL`, `GEMINI_MODEL`, `LLM_MODEL`, `VISION_MODEL`, `UTILITY_MODEL`) are optional; safe active-model defaults are baked in. Without any keys, Mira still answers with built-in local Hinglish replies.
+
+`.env` is loaded relative to the resolved repo root, so launching from the repo root, `dist/`, or `run_mira.py` all work identically.
 
 ## License
 

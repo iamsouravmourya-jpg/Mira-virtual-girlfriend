@@ -64,6 +64,25 @@ def clean_speech_text(text: str) -> str:
     return cleaned
 
 
+_RATE_RE = re.compile(r"^[+-]?\d{1,3}%$")
+_PITCH_RE = re.compile(r"^[+-]?\d{1,3}Hz$", re.IGNORECASE)
+_MAX_TEXT = 1000
+
+
+def _sanitize_option(value: Optional[str], default: str, pattern: re.Pattern[str]) -> str:
+    """Validate edge-tts rate/pitch options; anything malformed falls back to the default."""
+    if value is None:
+        return default
+    v = value.strip()
+    if not v:
+        return default
+    if not pattern.match(v):
+        return default
+    if not v[0] in "+-":
+        v = "+" + v
+    return v
+
+
 class SpeakRequest(BaseModel):
     text: str
     rate: Optional[str] = None
@@ -77,12 +96,12 @@ async def health() -> dict[str, str]:
 
 @app.post("/api/speak")
 async def speak(req: SpeakRequest) -> Response:
-    cleaned = clean_speech_text(req.text)
+    cleaned = clean_speech_text(req.text)[:_MAX_TEXT].strip()
     if not cleaned:
         raise HTTPException(status_code=400, detail="Text is empty after speech cleanup.")
 
-    rate = (req.rate or DEFAULT_RATE).strip() or DEFAULT_RATE
-    pitch = (req.pitch or DEFAULT_PITCH).strip() or DEFAULT_PITCH
+    rate = _sanitize_option(req.rate, DEFAULT_RATE, _RATE_RE)
+    pitch = _sanitize_option(req.pitch, DEFAULT_PITCH, _PITCH_RE)
 
     buf = io.BytesIO()
     try:

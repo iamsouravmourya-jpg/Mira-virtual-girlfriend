@@ -1,8 +1,28 @@
 import type { AudioChunk, Mood } from '../shared/ipc';
 
+/** Normalizes any wire shape (Uint8Array / ArrayBuffer / base64 string / number[]) into bytes. */
+export const toAudioBytes = (d: unknown): Uint8Array | null => {
+  try {
+    if (d instanceof Uint8Array) return d.byteLength > 0 ? d : null;
+    if (d instanceof ArrayBuffer) return d.byteLength > 0 ? new Uint8Array(d) : null;
+    if (typeof d === 'string' && d.length > 0) {
+      const bin = atob(d);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out.byteLength > 0 ? out : null;
+    }
+    if (Array.isArray(d) && d.length > 0) return new Uint8Array(d as number[]);
+  } catch {
+    /* fall through to null */
+  }
+  return null;
+};
+
 /**
  * Single reused Web Audio API player + AnalyserNode.
  * AudioContext is created lazily and resumed on user gesture to satisfy browser autoplay rules.
+ * If decodeAudioData rejects a chunk (e.g. odd MP3 framing), playback falls back to a clean
+ * HTMLAudioElement so a reply can never stall silently in the Speaking state.
  */
 export class AudioPlayer {
   private ctx: AudioContext | null = null;
@@ -12,6 +32,7 @@ export class AudioPlayer {
   private currentUtteranceId: string | null = null;
   private chain: Promise<void> = Promise.resolve();
   private sources = new Set<AudioBufferSourceNode>();
+  private fallbacks = new Set<HTMLAudioElement>();
   private moods: { at: number; mood: Mood }[] = [];
   private onAnalyserReady: ((a: AnalyserNode) => void) | null = null;
 
@@ -26,7 +47,7 @@ export class AudioPlayer {
   }
 
   get isPlaying(): boolean {
-    return this.sources.size > 0;
+    return this.sources.size > 0 || this.fallbacks.size > 0;
   }
 
   setAnalyserListener(cb: (a: AnalyserNode) => void): void {
@@ -79,33 +100,77 @@ export class AudioPlayer {
           }
           return;
         }
-        if (c.data.byteLength === 0) return;
+        const bytes = toAudioBytes(c.data);
+        if (!bytes) {
+          console.warn('[mira] audio chunk arrived empty/undecodable; skipping seq', c.seq);
+          return;
+        }
+        const ab = bytes.buffer.slice(
+          bytes.byteOffset,
+          bytes.byteOffset + bytes.byteLength,
+        ) as ArrayBuffer;
 
-        const ab = c.data.buffer.slice(c.data.byteOffset, c.data.byteOffset + c.data.byteLength) as ArrayBuffer;
-        const buf = await ctx.decodeAudioData(ab);
-        if (gen !== this.gen) return;
+        try {
+          // Resume right before every playback attempt; a suspended context silently
+          // parks scheduled sources and leaves the turn stuck in Speaking.
+          if (ctx.state === 'suspended') await ctx.resume().catch(() => undefined);
+          const buf = await ctx.decodeAudioData(ab);
+          if (gen !== this.gen) return;
 
-        const src = ctx.createBufferSource();
-        src.buffer = buf;
-        src.connect(analyser);
+          const src = ctx.createBufferSource();
+          src.buffer = buf;
+          src.connect(analyser);
 
-        const at = Math.max(ctx.currentTime + 0.025, this.nextAt);
-        src.start(at);
-        this.nextAt = at + buf.duration;
-        this.moods.push({ at, mood: c.mood });
-        this.sources.add(src);
+          const at = Math.max(ctx.currentTime + 0.025, this.nextAt);
+          src.start(at);
+          this.nextAt = at + buf.duration;
+          this.moods.push({ at, mood: c.mood });
+          this.sources.add(src);
 
-        src.onended = (): void => {
-          this.sources.delete(src);
-          if (this.sources.size === 0) {
-            this.onResetMouth?.();
-          }
-        };
+          src.onended = (): void => {
+            this.sources.delete(src);
+            if (this.sources.size === 0) {
+              this.onResetMouth?.();
+            }
+          };
+        } catch (e) {
+          console.warn('[mira] audio decode failed, using <audio> fallback:', e);
+          await this.playFallback(bytes, gen);
+        }
       })
       .catch((e: unknown) => {
-        console.warn('[mira] audio decode failed:', e);
+        console.warn('[mira] audio playback failed:', e);
         this.onResetMouth?.();
       });
+  }
+
+  /** HTMLAudioElement fallback for chunks decodeAudioData rejects; still keeps queue order + ended signal. */
+  private playFallback(bytes: Uint8Array, gen: number): Promise<void> {
+    return new Promise((resolve) => {
+      try {
+        const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/mpeg' }));
+        const el = new Audio(url);
+        this.fallbacks.add(el);
+        const done = (): void => {
+          this.fallbacks.delete(el);
+          URL.revokeObjectURL(url);
+          if (gen === this.gen && this.sources.size === 0 && this.fallbacks.size === 0) {
+            this.onResetMouth?.();
+          }
+          resolve();
+        };
+        el.onended = done;
+        el.onerror = done;
+        void el
+          .play()
+          .then(() => {
+            this.moods.push({ at: performance.now() / 1000, mood: 'calm' });
+          })
+          .catch(done);
+      } catch {
+        resolve();
+      }
+    });
   }
 
   tick(): void {
@@ -130,6 +195,16 @@ export class AudioPlayer {
       }
     }
     this.sources.clear();
+    for (const el of this.fallbacks) {
+      try {
+        el.pause();
+        el.onended = null;
+        el.onerror = null;
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.fallbacks.clear();
     this.moods = [];
     this.nextAt = 0;
     this.currentUtteranceId = null;
@@ -139,7 +214,7 @@ export class AudioPlayer {
   private waitIdle(gen: number): Promise<void> {
     return new Promise((resolve) => {
       const t = window.setInterval(() => {
-        if (gen !== this.gen || this.sources.size === 0) {
+        if (gen !== this.gen || (this.sources.size === 0 && this.fallbacks.size === 0)) {
           window.clearInterval(t);
           resolve();
         }

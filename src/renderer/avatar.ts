@@ -161,6 +161,7 @@ export class AvatarStage {
   private nextMicro = 2.8;
   private hipsBaseY = 0;
   private hasOuExpression = true;
+  private vrmFrame: { centerY: number; height: number; width: number } | null = null;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
@@ -337,15 +338,28 @@ export class AvatarStage {
     const hips = vrm.humanoid.getNormalizedBoneNode('hips');
     if (hips) this.hipsBaseY = hips.position.y;
 
-    const head = vrm.humanoid.getNormalizedBoneNode('head');
-    if (head) {
-      vrm.scene.updateMatrixWorld(true);
-      const headPos = new THREE.Vector3();
-      head.getWorldPosition(headPos);
-      const targetY = headPos.y - 0.16;
-      this.camera.position.set(0, targetY + 0.03, 1.5);
-      this.camera.lookAt(0, targetY, 0);
-    }
+    // Bounding-box + bone framing: head-to-torso portrait with safe top/bottom headroom,
+    // recomputed on every resize so the avatar is never cropped at any window size.
+    vrm.scene.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(vrm.scene);
+    const size = box.getSize(new THREE.Vector3());
+    const headPos = new THREE.Vector3();
+    const hipsPos = new THREE.Vector3();
+    const headNode = vrm.humanoid.getNormalizedBoneNode('head');
+    const hipsNode = vrm.humanoid.getNormalizedBoneNode('hips');
+    headNode?.getWorldPosition(headPos);
+    hipsNode?.getWorldPosition(hipsPos);
+    const headTop = headNode ? Math.max(box.max.y, headPos.y + 0.12) : box.max.y;
+    const top = headTop + 0.08; // breathing room above the head
+    const bottom = hipsNode ? hipsPos.y - 0.42 : Math.max(box.min.y, box.min.y + size.y * 0.3);
+    const height = Math.max(0.4, top - bottom);
+    this.vrmFrame = {
+      centerY: (top + bottom) / 2,
+      height,
+      width: Math.max(0.3, size.x),
+    };
+    this.frameAvatar();
+    this.resize();
   }
 
   private async ensureScenicAvatar(): Promise<void> {
@@ -471,10 +485,28 @@ export class AvatarStage {
   }
 
   private resize(): void {
-    const w = this.canvas.clientWidth || 360;
-    const h = this.canvas.clientHeight || 520;
+    const w = this.canvas.clientWidth || this.canvas.parentElement?.clientWidth || 360;
+    const h = this.canvas.clientHeight || this.canvas.parentElement?.clientHeight || 520;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
+    if (this.vrm) this.frameAvatar();
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Full-portrait framing computed from the loaded VRM's bounding box and head/hips bones. */
+  private frameAvatar(): void {
+    const f = this.vrmFrame;
+    if (!f) return;
+    const fovRad = (this.camera.fov * Math.PI) / 180;
+    const fitV = (f.height * 1.22) / 2 / Math.tan(fovRad / 2); // comfortable head + torso headroom
+    const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * Math.max(0.2, this.camera.aspect));
+    const fitH = (f.width * 1.18) / 2 / Math.tan(hFov / 2);
+    const dist = Math.max(0.5, Math.min(12, Math.max(fitV, fitH)));
+    this.camera.near = Math.max(0.05, dist / 60);
+    this.camera.far = dist * 40;
+    this.camera.position.set(0, f.centerY, dist);
+    this.camera.lookAt(0, f.centerY, 0);
     this.camera.updateProjectionMatrix();
   }
 

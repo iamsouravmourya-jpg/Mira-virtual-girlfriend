@@ -10,6 +10,8 @@ export interface SpeechOptions {
   onStart(): void;
   waitPlayback(): Promise<void>;
   log(m: string): void;
+  /** Called at most once per utterance when synthesis fails, so the UI can show a status bubble. */
+  onError?(msg: string): void;
 }
 
 /** Synthesis starts the moment a sentence is complete (parallel), delivery is strictly ordered. */
@@ -18,6 +20,7 @@ export class SpeechPipeline {
   private tail: Promise<void> = Promise.resolve();
   private mood: Mood = 'calm';
   private started = false;
+  private errorShown = false;
 
   constructor(private readonly o: SpeechOptions) {}
 
@@ -27,7 +30,14 @@ export class SpeechPipeline {
     this.mood = mood;
     const seq = this.seq++;
     const audio = this.o.tts.synthesize(u.text, { mood, signal: this.o.signal }).catch((e: unknown) => {
-      if (!this.o.signal.aborted) this.o.log(`tts: ${String(e)}`);
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!this.o.signal.aborted) {
+        this.o.log(`tts: ${msg}`);
+        if (!this.errorShown) {
+          this.errorShown = true;
+          this.o.onError?.(`Voice unavailable (${msg.slice(0, 120)})`);
+        }
+      }
       return null;
     });
     this.tail = this.tail.then(async () => {

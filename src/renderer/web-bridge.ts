@@ -3,7 +3,7 @@ import { VoiceQueue } from './voice-queue';
 import type {
   AssistantState,
   MainToRendererEvents,
-  MicResult,
+  MicWire,
   MiraApi,
   Mood,
   RendererToMainEvents,
@@ -66,7 +66,10 @@ export function installWebBridge(): void {
     onChunk: (chunk) => emit('audio:chunk', chunk),
     onSpeakingStart: () => setState('speaking'),
     onMoodChange: (mood: Mood) => emit('avatar:mood', { mood }),
-    onError: (msg) => emit('action:log', { text: msg, ok: false }),
+    onError: (msg) => {
+      emit('action:log', { text: msg, ok: false });
+      emit('notice', { level: 'error', message: `Voice (TTS): ${msg}` });
+    },
   });
 
   const cancelTurn = (reason: 'barge_in' | 'cancel'): void => {
@@ -138,7 +141,13 @@ export function installWebBridge(): void {
           } else if (line.startsWith('data:')) {
             const dataStr = line.slice(5).trim();
             if (dataStr) {
-              const data = JSON.parse(dataStr) as Record<string, unknown>;
+              let data: Record<string, unknown> | null = null;
+              try {
+                data = JSON.parse(dataStr) as Record<string, unknown>;
+              } catch {
+                data = null; // partial/keep-alive chunk: skip, stream continues
+              }
+              if (data) {
               if (eventName === 'delta' && typeof data.text === 'string') {
                 rawReply += data.text;
                 for (const utt of splitter.push(data.text)) {
@@ -162,6 +171,7 @@ export function installWebBridge(): void {
                 }
               } else if (eventName === 'error') {
                 throw new Error(String(data.message ?? 'LLM stream error'));
+              }
               }
             }
           } else if (line === '') {
@@ -248,9 +258,34 @@ export function installWebBridge(): void {
     rec.start();
   };
 
-  const transcribeViaServer = async (m: MicResult & { auto?: boolean }): Promise<void> => {
+  const micWireBytes = (m: MicWire): Uint8Array => {
+    if (m.data instanceof Uint8Array && m.data.byteLength > 0) return m.data;
+    if (typeof m.data === 'string' && m.data.length > 0) {
+      const bin = atob(m.data);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    if (m.dataB64) {
+      const bin = atob(m.dataB64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    return new Uint8Array(0);
+  };
+
+  const transcribeViaServer = async (m: MicWire): Promise<void> => {
     if (!sttConfigured) return;
     if (m.auto && state !== 'idle') return;
+    const bytes = micWireBytes(m);
+    if (bytes.byteLength === 0) {
+      if (!m.auto) {
+        emit('notice', { level: 'error', message: 'Mic: recording was empty — check the input device.' });
+        setState('idle');
+      }
+      return;
+    }
     if (m.durationMs < 400 || m.peakRms < (m.auto ? 0.025 : 0.012)) {
       if (!m.auto) setState('idle');
       return;
@@ -260,12 +295,13 @@ export function installWebBridge(): void {
       const res = await fetch('/api/transcribe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ audioBase64: bytesToBase64(m.data), mime: m.mime }),
+        body: JSON.stringify({ audioBase64: bytesToBase64(bytes), mime: m.mime }),
       });
       if (!res.ok) throw new Error(`STT ${res.status}`);
       const { text } = (await res.json()) as { text?: string };
       const cleaned = text?.trim() ?? '';
       if (!cleaned) {
+        emit('notice', { level: 'error', message: 'कुछ नहीं सुनाई दिया… दोबारा बोलो ना (empty transcript)' });
         setState('idle');
         return;
       }
@@ -276,7 +312,10 @@ export function installWebBridge(): void {
       }
       void runChat(cleaned);
     } catch (err) {
-      emit('action:log', { text: `STT error: ${err instanceof Error ? err.message : String(err)}`, ok: false });
+      emit('notice', {
+        level: 'error',
+        message: `Voice (STT): ${err instanceof Error ? err.message : String(err)}`,
+      });
       setState('idle');
     }
   };
@@ -294,10 +333,17 @@ export function installWebBridge(): void {
     try {
       const res = await fetch('/api/health');
       if (!res.ok) return;
-      const data = (await res.json()) as { llmProvider?: string | null; sttConfigured?: boolean; avatarPresent?: boolean };
+      const data = (await res.json()) as {
+        llmProvider?: string | null;
+        sttConfigured?: boolean;
+        avatarPresent?: boolean;
+      };
       sttConfigured = Boolean(data.sttConfigured);
+      const raw = String(data.llmProvider ?? 'local').toLowerCase();
+      const label = raw.includes('gemini') ? 'Gemini' : raw.includes('groq') ? 'Groq' : 'Local';
+      emit('llm:provider', { label, chain: raw ? raw.split('+') : ['local'] });
       emit('action:log', {
-        text: `Ready · Voice: hi-IN-SwaraNeural (edge-tts) · Brain: ${data.llmProvider ?? 'demo Hinglish'}`,
+        text: `Ready · Voice: hi-IN-SwaraNeural (edge-tts) · Brain: ${label === 'Local' ? 'local Hinglish replies' : label}`,
         ok: true,
       });
     } catch {

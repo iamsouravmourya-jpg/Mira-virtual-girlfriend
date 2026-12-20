@@ -22,26 +22,34 @@ export function resolveRendererEntry(envUrl: string | undefined, mainDir: string
 
 export class OverlayWindow {
   readonly win: BrowserWindow;
-  private clickThrough = true;
+  private clickThrough = false;
   private hover = false;
   private confirmPending = false;
 
   constructor() {
+    // workArea is already DPI-corrected (CSS px) on 125%/150% Windows scaling.
     const wa = screen.getPrimaryDisplay().workArea;
-    const w = Math.min(1400, wa.width - 40);
-    const h = Math.min(900, wa.height - 40);
+    const margin = Math.max(16, Math.round(wa.width * 0.02));
+    const w = Math.max(480, Math.min(1400, wa.width - 2 * margin));
+    const h = Math.max(420, Math.min(940, wa.height - 2 * margin));
+    // Never exceed the usable work area and never spawn partially off-screen.
+    const maxWidth = Math.max(480, wa.width);
+    const maxHeight = Math.max(420, wa.height);
     this.win = new BrowserWindow({
-      width: w,
-      height: h,
-      x: wa.x + Math.round((wa.width - w) / 2),
-      y: wa.y + Math.round((wa.height - h) / 2),
-      minWidth: 920,
-      minHeight: 600,
+      width: Math.min(w, maxWidth),
+      height: Math.min(h, maxHeight),
+      x: wa.x + Math.max(0, Math.round((wa.width - Math.min(w, maxWidth)) / 2)),
+      y: wa.y + Math.max(0, Math.round((wa.height - Math.min(h, maxHeight)) / 2)),
+      minWidth: Math.min(760, maxWidth),
+      minHeight: Math.min(520, maxHeight),
+      maxWidth,
+      maxHeight,
+      useContentSize: true,
       frame: false,
-      transparent: false,
-      backgroundColor: '#060a14',
+      transparent: true,
+      backgroundColor: '#00000000',
       resizable: true,
-      hasShadow: true,
+      hasShadow: false,
       alwaysOnTop: false,
       skipTaskbar: false,
       show: false,
@@ -54,10 +62,26 @@ export class OverlayWindow {
         backgroundThrottling: false,
       },
     });
+    // Keep the window glued to the visible work area if the display set changes.
+    this.win.on('move', () => this.clampToWorkArea());
+    screen.on('display-metrics-changed', () => this.clampToWorkArea());
+    // Media (microphone) capture must be granted for BOTH the packaged file:// renderer
+    // and the dev-server origins, otherwise getUserMedia() silently rejects and the mic dies.
+    const isOurRenderer = (url: string): boolean =>
+      url.startsWith('file://') || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
+    const urlOf = (wc: Electron.WebContents | null): string => {
+      try {
+        return wc?.getURL() ?? this.win.webContents.getURL();
+      } catch {
+        return 'file://';
+      }
+    };
     session.defaultSession.setPermissionRequestHandler((wc, perm, cb) =>
-      cb(wc === this.win.webContents && perm === 'media'),
+      cb(perm === 'media' && (wc === this.win.webContents || isOurRenderer(urlOf(wc)))),
     );
-    session.defaultSession.setPermissionCheckHandler((_wc, perm) => perm === 'media');
+    session.defaultSession.setPermissionCheckHandler((wc, perm) =>
+      perm === 'media' && ((wc ?? this.win.webContents) === this.win.webContents || isOurRenderer(urlOf(wc))),
+    );
     this.win.once('ready-to-show', () => this.win.show());
     this.apply();
 
@@ -69,6 +93,16 @@ export class OverlayWindow {
     }
   }
 
+  private clampToWorkArea(): void {
+    if (this.win.isDestroyed() || this.win.isMaximized() || this.win.isFullScreen()) return;
+    const wa = screen.getPrimaryDisplay().workArea;
+    const [w, h] = this.win.getSize();
+    const [x, y] = this.win.getPosition();
+    const nx = Math.min(Math.max(x, wa.x), wa.x + Math.max(0, wa.width - w));
+    const ny = Math.min(Math.max(y, wa.y), wa.y + Math.max(0, wa.height - h));
+    if (nx !== x || ny !== y) this.win.setPosition(Math.round(nx), Math.round(ny), false);
+  }
+
   send<K extends keyof MainToRendererEvents>(ch: K, payload: MainToRendererEvents[K]): void {
     if (!this.win.isDestroyed()) this.win.webContents.send(ch, payload);
   }
@@ -78,7 +112,12 @@ export class OverlayWindow {
     this.apply();
   }
 
+  isClickThrough(): boolean {
+    return this.clickThrough;
+  }
+
   setHover(v: boolean): void {
+    if (this.hover === v) return;
     this.hover = v;
     this.apply();
   }
@@ -89,11 +128,21 @@ export class OverlayWindow {
   }
 
   setInputFocus(_focusable: boolean): void {
-    // Full HUD window is always focusable; no-op kept for IPC compatibility.
+    if (!this.win.isDestroyed() && !this.win.isFocused()) this.win.focus();
   }
 
+  /**
+   * Real mouse input is the DEFAULT (clickThrough starts false): every button, input and card
+   * receives normal OS clicks immediately. setIgnoreMouseEvents(true, {forward:true}) is only
+   * armed while the user explicitly enabled Click-Through Mode, and hovering interactive UI
+   * (ui:interactive) or a pending confirm card always re-grabs real input.
+   */
   private apply(): void {
-    this.win.setIgnoreMouseEvents(false);
-    this.send('overlay:mode', { clickThrough: false });
+    const ignore = this.clickThrough && !this.hover && !this.confirmPending;
+    if (!this.win.isDestroyed()) {
+      if (ignore) this.win.setIgnoreMouseEvents(true, { forward: true });
+      else this.win.setIgnoreMouseEvents(false);
+    }
+    this.send('overlay:mode', { clickThrough: this.clickThrough });
   }
 }
