@@ -99,6 +99,11 @@ export class OverlayWindow {
     this.win.once('ready-to-show', () => this.win.show());
     this.apply();
 
+    // Clear all browser cache/session data so Electron never serves a stale
+    // index.html from a previous build (fixes "old UI stuck after update").
+    void this.win.webContents.session.clearCache();
+    void this.win.webContents.session.clearStorageData();
+
     const entry = resolveRendererEntry(process.env.VITE_DEV_SERVER_URL, __dirname);
     if (entry.kind === 'url') {
       void this.win.loadURL(entry.value);

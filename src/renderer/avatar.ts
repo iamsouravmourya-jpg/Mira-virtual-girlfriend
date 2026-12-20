@@ -186,14 +186,17 @@ export class AvatarStage {
     this.renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.setClearColor(0x000000, 0);
+    // ACES tone-mapping + calibrated exposure so VRM skin/hair look natural (not blown out white).
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 0.78;
     this.camera.position.set(0, 1.2, 2.3);
     this.camera.lookAt(0, 1.2, 0);
 
-    const key = new THREE.DirectionalLight(0xffffff, Math.PI);
+    const key = new THREE.DirectionalLight(0xffffff, 1.05);
     key.position.set(1, 1.2, 1.5);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.85);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.55);
     rim.position.set(-1.4, 1.1, -1.2);
-    this.scene.add(key, rim, new THREE.AmbientLight(0xffffff, 0.72));
+    this.scene.add(key, rim, new THREE.AmbientLight(0xffffff, 0.42));
 
     window.addEventListener(
       'pointermove',

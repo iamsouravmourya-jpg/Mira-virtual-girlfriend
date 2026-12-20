@@ -386,12 +386,15 @@ async function startServer(): Promise<void> {
   const hasBuiltDist = existsSync(path.join(staticDir, 'index.html'));
 
   if (process.env.NODE_ENV === 'production' && hasBuiltDist) {
-    app.use(express.static(staticDir));
+    app.use(express.static(staticDir, { extensions: ['html'], index: false }));
     app.use((req: Request, res: Response) => {
       if (req.path.startsWith('/api/')) {
         res.status(404).json({ error: 'Not found' });
         return;
       }
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.sendFile(path.join(staticDir, 'index.html'));
     });
   } else {
