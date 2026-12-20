@@ -1,9 +1,4 @@
-node_modules/
-dist/
 .env
-*.vrm
-.DS_Store
-Thumbs.db
-*.log
-memory.db
-__pycache__/
+*.exe
+*.dll
+node_modules/

@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
+    <meta property="og:title" content="Ammu — Personal AI Assistant" />
+    <meta property="og:description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
+    <title>Ammu</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --bg: #05080f;
+        --text: #f8fafc;
+        --text-soft: #cbd5e1;
+        --muted: #8b9ab2;
+        --accent: #38bdf8;
+        --accent-2: #818cf8;
+        --green: #34d399;
+        --red: #f87171;
+        --glass: rgba(8, 13, 24, 0.72);
+        --glass-strong: rgba(11, 17, 30, 0.88);
+        --border: rgba(148, 163, 184, 0.16);
+        --border-strong: rgba(148, 163, 184, 0.28);
+        --radius: 16px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent;
+        color: var(--text);
+        font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      button,
+      input {
+        font-family: inherit;
+        user-select: auto;
+      }
+
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--accent-2);
+        outline-offset: 2px;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      ::-webkit-scrollbar {
+        width: 6px;
+        height: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.16);
+        border-radius: 99px;
+      }
+
+      /* ---- Stage layer (scenic background or floating VRM avatar) ---- */
+      .stage-wrap {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        background:
+          radial-gradient(120% 90% at 50% 8%, rgba(28, 34, 56, 0.72) 0%, rgba(7, 10, 18, 0.96) 62%, #05070d 100%),
+          #05080f;
+        pointer-events: none; /* empty space never blocks the desktop while click-through is on */
+      }
+      body[data-vrm="on"] .stage-wrap {
+        background: transparent; /* true desktop overlay with the VRM as the centerpiece */
+      }
+
+      #stage {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        z-index: 5;
+        pointer-events: none;
+      }
+
+      .scenic-stage {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        background: #05080f;
+        cursor: pointer;
+        pointer-events: auto; /* ground clicks walk Ammu */
+      }
+
+      .scenic-bg {
+        position: absolute;
+        inset: -3%;
+        width: 106%;
+        height: 106%;
+        object-fit: cover;
+        object-position: center bottom;
+        will-change: transform;
+        pointer-events: none;
+      }
+
+      .scenic-bg-fade {
+        opacity: 0;
+        transition: opacity 600ms ease;
+      }
+
+      .scenic-vignette {
+        position: absolute;
+        inset: 0;
+        background:
+          linear-gradient(to top, rgba(6, 9, 18, 0.78) 0%, rgba(6, 9, 18, 0.14) 24%, transparent 48%),
+          linear-gradient(to bottom, rgba(6, 9, 18, 0.42) 0%, transparent 20%);
+        pointer-events: none;
+      }
+
+      .scenic-fx {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+        z-index: 6;
+      }
+
+      .ground-ripple {
+        position: absolute;
+        bottom: 9.5%;
+        width: 84px;
+        height: 24px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.75);
+        transform: translateX(-50%) scale(0.3);
+        opacity: 0;
+        pointer-events: none;
+        z-index: 3;
+      }
+      .ground-ripple.active {
+        animation: rippleOut 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      }
+      @keyframes rippleOut {
+        0% { opacity: 0.9; transform: translateX(-50%) scale(0.35); }
+        100% { opacity: 0; transform: translateX(-50%) scale(1.65); }
+      }
+
+      .ground-shadow {
+        position: absolute;
+        bottom: 9.6%;
+        left: 50%;
+        width: clamp(118px, 16vw, 196px);
+        height: 28px;
+        border-radius: 50%;
+        background: radial-gradient(ellipse at center, rgba(4, 6, 14, 0.68) 0%, rgba(4, 6, 14, 0.25) 55%, transparent 78%);
+        transform: translateX(-50%);
+        filter: blur(5px);
+        pointer-events: none;
+        will-change: left, transform, opacity;
+        z-index: 4;
+      }
+
+      .mira-actor {
+        position: absolute;
+        bottom: 10%;
+        left: 50%;
+        height: min(82%, 690px);
+        aspect-ratio: 3 / 4;
+        transform: translateX(-50%);
+        pointer-events: none;
+        will-change: left;
+        z-index: 5;
+      }
+
+      .mira-sprite-box {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        transform-origin: center 94%;
+        will-change: transform;
+      }
+
+      .mira-sprite {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        object-position: center bottom;
+        opacity: 0;
+        will-change: opacity;
+        filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.26));
+        user-select: none;
+        pointer-events: none;
+      }
+
+      /* ---- Shared glass surface ---- */
+      .glass {
+        background: var(--glass);
+        -webkit-backdrop-filter: blur(18px) saturate(150%);
+        backdrop-filter: blur(18px) saturate(150%);
+        border: 1px solid var(--border);
+        border-radius: var(--radius);
+        box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
+      }
+
+      /* ---- Anchored top status bar (spans the top safe area; brand is the only drag handle) ---- */
+      .topbar {
+        position: fixed;
+        top: 12px;
+        left: 16px;
+        right: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 8px 14px;
+        z-index: 20;
+      }
+      .topbar * {
+        -webkit-app-region: no-drag; /* every control must receive real OS clicks */
+      }
+      .topbar .brand {
+        -webkit-app-region: drag; /* dedicated window-move handle, away from any button */
+        cursor: grab;
+      }
+      .topbar .brand:active {
+        cursor: grabbing;
+      }
+
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        white-space: nowrap;
+        color: #f8fafc;
+      }
+      .brand-mark {
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        background: linear-gradient(135deg, var(--accent), var(--accent-2));
+        color: #05080f;
+        display: inline-grid;
+        place-items: center;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+      }
+
+      .top-cluster {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+        flex-wrap: nowrap;
+        overflow: hidden;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 4px 10px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: rgba(15, 23, 42, 0.45);
+        color: var(--text-soft);
+        font-size: 12px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .pill .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--green);
+      }
+      body[data-state="listening"] #state-pill .dot { background: var(--red); }
+      body[data-state="thinking"] #state-pill .dot,
+      body[data-state="transcribing"] #state-pill .dot,
+      body[data-state="acting"] #state-pill .dot { background: var(--accent-2); }
+      body[data-state="speaking"] #state-pill .dot { background: var(--accent); }
+
+      #llm-badge { color: #bae6fd; border-color: rgba(56, 189, 248, 0.35); background: rgba(56, 189, 248, 0.1); }
+      #ct-ind { color: var(--muted); }
+      body[data-ct="on"] #ct-ind {
+        color: #fde68a;
+        border-color: rgba(251, 191, 36, 0.45);
+        background: rgba(251, 191, 36, 0.12);
+      }
+
+      .clock {
+        font-family: "JetBrains Mono", monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
+
+      .ghost-btn {
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-soft);
+        border-radius: 10px;
+        padding: 6px 11px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 160ms, color 160ms, border-color 160ms;
+      }
+      .ghost-btn:hover { background: rgba(255, 255, 255, 0.12); color: var(--text); }
+      .ghost-btn.active {
+        background: rgba(74, 222, 128, 0.12);
+        border-color: rgba(74, 222, 128, 0.38);
+        color: #86efac;
+      }
+
+      #viz {
+        width: 70px;
+        height: 20px;
+        opacity: 0.9;
+      }
+
+      .scene-nav {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid var(--border);
+        border-radius: 999px;
+      }
+      .scene-btn {
+        border: 0;
+        background: transparent;
+        color: var(--text-soft);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 5px 11px;
+        border-radius: 999px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 160ms, color 160ms;
+      }
+      .scene-btn:hover { color: var(--text); }
+      .scene-btn.active { background: rgba(255, 255, 255, 0.14); color: #fff; }
+
+      /* ---- Subtitle bubble: centered directly above the bottom chat dock ---- */
+      #bubble {
+        position: fixed;
+        left: 50%;
+        bottom: 138px;
+        transform: translate(-50%, 10px);
+        width: min(680px, calc(100vw - 36px));
+        max-height: min(30vh, 220px);
+        overflow-y: auto;
+        padding: 12px 18px;
+        border-radius: 16px;
+        z-index: 18;
+        color: #f8fafc;
+        font-size: 14.5px;
+        line-height: 1.55;
+        text-align: center;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 260ms ease, transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      #bubble.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+        pointer-events: auto; /* scrollable only while visible */
+      }
+
+      /* ---- Bottom chat dock: fixed centered anchor ---- */
+      .dock {
+        position: fixed;
+        left: 50%;
+        bottom: 16px;
+        transform: translateX(-50%);
+        width: min(760px, calc(100vw - 36px));
+        z-index: 20;
+        padding: 10px;
+      }
+
+      #bar {
+        display: block;
+      }
+
+      .dock-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      #mic-btn {
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--text);
+        display: grid;
+        place-items: center;
+        cursor: pointer;
+        flex-shrink: 0;
+        transition: background 160ms, border-color 160ms;
+      }
+      #mic-btn:hover { background: rgba(255, 255, 255, 0.14); }
+      body[data-state="listening"] #mic-btn {
+        background: #ef4444;
+        border-color: #f87171;
+        color: #fff;
+        animation: micPulse 1.1s ease-in-out infinite;
+      }
+      @keyframes micPulse {
+        0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.55); }
+        50% { box-shadow: 0 0 0 10px rgba(239, 68, 68, 0); }
+      }
+      #mic-btn:active { transform: scale(0.94); }
+
+      #chat-input {
+        flex: 1;
+        min-width: 0;
+        height: 42px;
+        padding: 0 14px;
+        border-radius: 12px;
+        border: 1px solid var(--border-strong);
+        background: rgba(6, 9, 18, 0.72);
+        color: var(--text);
+        font-size: 13.5px;
+        outline: none;
+        transition: border-color 160ms;
+      }
+      #chat-input::placeholder { color: var(--muted); }
+      #chat-input:focus { border-color: var(--accent); }
+
+      #stop-btn {
+        height: 42px;
+        padding: 0 13px;
+        border-radius: 12px;
+        border: 1px solid rgba(248, 113, 113, 0.4);
+        background: rgba(239, 68, 68, 0.16);
+        color: #fecaca;
+        font-size: 12.5px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      #stop-btn:disabled { display: none; }
+
+      #send-btn {
+        height: 42px;
+        padding: 0 18px;
+        border-radius: 12px;
+        border: 0;
+        background: linear-gradient(135deg, #0ea5e9, #4f46e5);
+        color: #fff;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+        transition: opacity 160ms, transform 120ms;
+      }
+      #send-btn:hover { opacity: 0.92; }
+      #send-btn:active { transform: scale(0.97); }
+
+      .dock-hint {
+        margin-top: 6px;
+        text-align: center;
+        font-size: 11px;
+        color: rgba(200, 209, 227, 0.7);
+      }
+      .dock-hint kbd {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 10px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid var(--border);
+        border-radius: 5px;
+        padding: 1px 5px;
+      }
+
+      /* ---- Stage actions (grouped inside the side sheet; no stray edge floaters) ---- */
+      .stage-actions-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 5px;
+        margin-bottom: 14px;
+      }
+      .stage-btn {
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.05);
+        color: var(--text-soft);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 7px 12px;
+        border-radius: 10px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background 160ms, color 160ms;
+      }
+      .stage-btn:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
+      .stage-btn:active { transform: scale(0.95); }
+
+      /* ---- Side sheet: chat history + system, docked to the right edge ---- */
+      .sheet {
+        position: fixed;
+        top: 64px;
+        right: 16px;
+        bottom: 88px;
+        width: min(360px, calc(100vw - 32px));
+        z-index: 19;
+        display: grid;
+        grid-template-rows: auto minmax(0, 1fr);
+        overflow: hidden;
+      }
+      .sheet-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--border);
+      }
+      .side-tabs { display: flex; gap: 4px; }
+      .tab-btn {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 6px 11px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .tab-btn:hover { color: var(--text); }
+      .tab-btn.active { color: var(--text); background: rgba(255, 255, 255, 0.1); }
+      .quiet-btn {
+        border: 0;
+        background: transparent;
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 500;
+        padding: 5px 9px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+      .quiet-btn:hover { color: var(--text); background: rgba(255, 255, 255, 0.07); }
+
+      .tab-pane {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        height: 100%;
+        padding: 10px 6px 10px 10px;
+      }
+
+      #chat-log {
+        flex: 1;
+        overflow-y: auto;
+        padding: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .msg {
+        max-width: 88%;
+        padding: 9px 13px;
+        border-radius: 14px;
+        font-size: 13px;
+        line-height: 1.5;
+        word-break: break-word;
+        animation: msgIn 180ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      @keyframes msgIn {
+        from { opacity: 0; transform: translateY(5px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .msg.user {
+        align-self: flex-end;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.28);
+        color: #f0f9ff;
+        border-bottom-right-radius: 4px;
+      }
+      .msg.assistant {
+        align-self: flex-start;
+        background: rgba(99, 102, 241, 0.14);
+        border: 1px solid rgba(129, 140, 248, 0.28);
+        color: #eef2ff;
+        border-bottom-left-radius: 4px;
+      }
+      .msg .meta {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 10.5px;
+        color: var(--muted);
+        margin-bottom: 3px;
+      }
+      .msg .meta strong { font-weight: 600; color: var(--text-soft); }
+
+      .starters {
+        display: flex;
+        gap: 6px;
+        padding: 6px 2px 4px;
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .starters::-webkit-scrollbar { display: none; }
+      .starter-btn {
+        border: 1px solid var(--border-strong);
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text-soft);
+        font-size: 11.5px;
+        font-weight: 500;
+        padding: 5px 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        white-space: nowrap;
+        flex-shrink: 0;
+      }
+      .starter-btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+      .starter-btn:active { transform: scale(0.95); }
+
+      .sys-pane {
+        gap: 14px;
+        overflow-y: auto;
+      }
+      .sys-group-title {
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--text-soft);
+        margin: 2px 0 8px;
+      }
+      .metric-row { margin-bottom: 10px; }
+      .metric-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        color: var(--muted);
+        margin-bottom: 5px;
+      }
+      .metric-head strong {
+        color: var(--text);
+        font-family: "JetBrains Mono", monospace;
+        font-variant-numeric: tabular-nums;
+        font-weight: 500;
+      }
+      .bar-track {
+        height: 5px;
+        border-radius: 99px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 99px;
+        background: linear-gradient(90deg, var(--accent-2), var(--accent));
+        transition: width 400ms ease;
+      }
+      .sys-meta {
+        font-size: 11.5px;
+        color: var(--muted);
+        line-height: 1.6;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+      }
+      .sys-meta strong { color: var(--text-soft); font-weight: 500; }
+      .log-section {
+        display: flex;
+        flex-direction: column;
+        min-height: 120px;
+        margin-top: 6px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border);
+      }
+      #action-log {
+        flex: 1;
+        overflow-y: auto;
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      .log-line { padding: 2px 0; word-break: break-word; }
+      .log-line.ok { color: #86efac; }
+      .log-line.err { color: #fca5a5; }
+
+      /* ---- Confirm modal ---- */
+      #confirm {
+        position: fixed;
+        left: 50%;
+        top: 42%;
+        transform: translate(-50%, -50%);
+        width: min(430px, calc(100vw - 40px));
+        z-index: 40;
+        padding: 20px;
+      }
+      #confirm-text {
+        white-space: pre-line;
+        margin-bottom: 16px;
+        font-size: 13.5px;
+        color: var(--text);
+      }
+      #allow,
+      #deny {
+        border: 0;
+        border-radius: 10px;
+        padding: 9px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #fff;
+        cursor: pointer;
+        margin-right: 8px;
+      }
+      #allow { background: #16a34a; }
+      #deny { background: #dc2626; }
+      #allow:hover { filter: brightness(1.12); }
+      #deny:hover { filter: brightness(1.12); }
+
+      /* Visible pressed feedback for every wired control group */
+      .ghost-btn:active,
+      .scene-btn:active,
+      .tab-btn:active,
+      .quiet-btn:active,
+      #stop-btn:active,
+      #allow:active,
+      #deny:active {
+        transform: scale(0.96);
+        filter: brightness(1.15);
+      }
+
+      @media (max-width: 760px) {
+        .scene-nav, .clock, #viz { display: none; }
+        .sheet { top: 120px; }
+      }
+    </style>
+    <script type="module" crossorigin src="./assets/index-B9NAhVsZ.js"></script>
+  </head>
+  <body data-state="idle" data-ct="off" data-vrm="off">
+    <div class="stage-wrap" id="stage-wrap" aria-label="Ammu interactive assistant stage">
+      <canvas id="stage"></canvas>
+    </div>
+
+    <header class="topbar glass" id="topbar" data-interactive>
+      <div class="top-cluster">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">A</span>Ammu</div>
+        <nav class="scene-nav" aria-label="Scene selector">
+          <button class="scene-btn active" type="button" data-scene="terrace">Terrace</button>
+          <button class="scene-btn" type="button" data-scene="garden">Garden</button>
+          <button class="scene-btn" type="button" data-scene="room">Room</button>
+        </nav>
+      </div>
+
+      <div class="top-cluster">
+        <span id="state-pill" class="pill"><span class="dot"></span><span id="state-text">Idle</span></span>
+        <canvas id="viz" width="70" height="20" aria-hidden="true"></canvas>
+      </div>
+
+      <div class="top-cluster">
+        <span id="llm-badge" class="pill" title="Active LLM provider">Local</span>
+        <span id="ct-ind" class="pill" title="Ctrl+Alt+M toggles click-through">Click-Through: OFF (Ctrl+Alt+M)</span>
+        <span id="clock" class="clock"></span>
+        <button id="wake-btn" class="ghost-btn active" type="button">Wake On</button>
+        <button id="panel-btn" class="ghost-btn" type="button" title="Chat history & system">Panel</button>
+        <button id="min-btn" class="ghost-btn" type="button" title="Minimize">−</button>
+        <button id="max-btn" class="ghost-btn" type="button" title="Maximize">⛶</button>
+      </div>
+    </header>
+
+    <div id="bubble" class="glass subtitle" role="status" aria-live="polite" data-interactive></div>
+
+    <aside class="sheet glass" id="sheet" hidden data-interactive>
+      <div class="sheet-head">
+        <div class="side-tabs" role="tablist">
+          <button id="tab-chat" class="tab-btn active" type="button" role="tab" aria-selected="true">Chat</button>
+          <button id="tab-sys" class="tab-btn" type="button" role="tab" aria-selected="false">System</button>
+        </div>
+        <button id="clear-chat" class="quiet-btn" type="button">Clear</button>
+      </div>
+
+      <div id="pane-chat" class="tab-pane">
+        <div id="chat-log"></div>
+        <div class="starters" aria-label="Quick commands">
+          <button class="starter-btn" type="button" data-cmd="Hello Ammu">Hello Ammu</button>
+          <button class="starter-btn" type="button" data-cmd="Meri screen dekho aur batao kya open hai">Screen Check</button>
+          <button class="starter-btn" type="button" data-cmd="Chrome mein WhatsApp check karo koi message aaya hai kya">WhatsApp Check</button>
+          <button class="starter-btn" type="button" data-cmd="Open windows list karo">Open Windows</button>
+          <button class="starter-btn" type="button" data-cmd="Room scene lagao">Room Scene</button>
+        </div>
+      </div>
+
+      <div id="pane-sys" class="tab-pane sys-pane" hidden>
+        <div>
+          <div class="sys-group-title">Assistant Actions</div>
+          <div class="stage-actions-row" role="group" aria-label="Avatar actions">
+            <button id="act-task" class="stage-btn" type="button">Task FX</button>
+            <button id="act-wave" class="stage-btn" type="button">Wave</button>
+            <button id="act-walk" class="stage-btn" type="button">Walk</button>
+            <button id="act-shy" class="stage-btn" type="button">Greet</button>
+            <button id="act-vrm" class="stage-btn" type="button">Load VRM</button>
+            <input id="vrm-file" type="file" accept=".vrm" hidden />
+          </div>
+
+          <div class="sys-group-title">Host Performance</div>
+          <div class="metric-row">
+            <div class="metric-head"><span>CPU Load</span><strong id="cpu-val">--%</strong></div>
+            <div class="bar-track"><div id="cpu-bar" class="bar-fill"></div></div>
+          </div>
+          <div class="metric-row">
+            <div class="metric-head"><span>Memory</span><strong id="ram-val">--%</strong></div>
+            <div class="bar-track"><div id="ram-bar" class="bar-fill"></div></div>
+          </div>
+          <div class="metric-head"><span>RAM Used</span><strong id="ram-gb">-- / -- GB</strong></div>
+          <div class="metric-head"><span>Uptime</span><strong id="uptime-val">-- min</strong></div>
+        </div>
+
+        <div class="sys-meta">
+          Assistant: <strong>Ammu</strong> (for Sourav Sir)<br />
+          Voice: <strong>hi-IN-SwaraNeural</strong> · edge-tts<br />
+          Desktop: Screen vision, Chrome tabs, WhatsApp read/reply, and website navigation.<br />
+          Avatar: click the floor to walk Ammu, or drop any <strong>.vrm</strong> file.
+        </div>
+
+        <div class="log-section">
+          <div class="sys-group-title">Activity Log</div>
+          <div id="action-log"></div>
+        </div>
+      </div>
+    </aside>
+
+    <form id="bar" class="dock glass" data-interactive>
+      <div class="dock-row">
+        <button id="mic-btn" type="button" title="Speak (Ctrl+Space)" aria-label="Voice input">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="9" y="2" width="6" height="12" rx="3" />
+            <path d="M5 10a7 7 0 0 0 14 0" />
+            <line x1="12" y1="17" x2="12" y2="21" />
+            <line x1="8" y1="21" x2="16" y2="21" />
+          </svg>
+        </button>
+        <input id="chat-input" type="text" placeholder="Ask Ammu, Sir... (e.g. screen dekho, WhatsApp msg padho, website kholo)" autocomplete="off" />
+        <button id="stop-btn" type="button" disabled>Stop</button>
+        <button id="send-btn" type="submit">Send</button>
+      </div>
+      <div class="dock-hint"><kbd>Ctrl+Space</kbd> talk · <kbd>Esc</kbd> stop · <kbd>Ctrl+Alt+M</kbd> click-through · Wake word: "Ammu"</div>
+    </form>
+
+    <div id="confirm" class="glass modal" hidden data-interactive>
+      <div id="confirm-text"></div>
+      <button id="allow" type="button">Allow</button>
+      <button id="deny" type="button">Deny</button>
+    </div>
+
+  </body>
+</html>
