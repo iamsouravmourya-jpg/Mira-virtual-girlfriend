@@ -190,14 +190,16 @@ var OverlayWindow = class {
     });
     this.win.once("ready-to-show", () => this.win.show());
     this.apply();
-    void this.win.webContents.session.clearCache();
-    void this.win.webContents.session.clearStorageData();
     const entry = resolveRendererEntry(process.env.VITE_DEV_SERVER_URL, __dirname);
     if (entry.kind === "url") {
-      void this.win.loadURL(entry.value);
+      void import_electron.session.defaultSession.clearCache().catch(() => void 0).finally(() => {
+        if (!this.win.isDestroyed()) void this.win.loadURL(entry.value);
+      });
     } else {
       triedFileFallback = true;
-      void this.win.loadFile(entry.value);
+      void import_electron.session.defaultSession.clearCache().catch(() => void 0).finally(() => {
+        if (!this.win.isDestroyed()) void this.win.loadFile(entry.value);
+      });
     }
   }
   clampToWorkArea() {
@@ -1259,6 +1261,7 @@ var ERROR_COOLDOWN_MS = 15e3;
 var SECRET_PATTERNS = [
   /gsk_[A-Za-z0-9]{16,}/g,
   /AIza[A-Za-z0-9_-]{10,}/g,
+  /AQ\.[A-Za-z0-9._-]{16,}/g,
   /sk-[A-Za-z0-9_-]{16,}/g,
   /Bearer\s+[A-Za-z0-9._-]{12,}/gi
 ];
@@ -1552,8 +1555,36 @@ var EdgeTts = class {
   constructor(c) {
     this.c = c;
     this.endpoint = c.endpoint ?? "http://127.0.0.1:8765/api/speak";
+    this.fallbackEndpoint = this.endpoint.includes(":3000/") ? this.endpoint : "http://127.0.0.1:3000/api/speak";
   }
   endpoint;
+  fallbackEndpoint;
+  primarySkipUntil = 0;
+  async requestAudio(url, cleaned, mood, signal) {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: cleaned,
+        rate: moodRate(mood),
+        pitch: moodPitch(mood),
+        voice: this.c.voiceHi || this.c.voice || "hi-IN-SwaraNeural"
+      }),
+      signal
+    });
+    if (!res.ok) {
+      const msg = await res.text().catch(() => res.statusText);
+      this.note(`error ${res.status} from ${url}: ${String(msg).slice(0, 160)}`);
+      throw new Error(`TTS ${res.status}: ${String(msg).slice(0, 160)}`);
+    }
+    const data = new Uint8Array(await res.arrayBuffer());
+    if (data.byteLength === 0) {
+      this.note(`error: sidecar ${url} returned 0 bytes for ${cleaned.length} chars`);
+      throw new Error("TTS sidecar returned empty audio");
+    }
+    this.note(`synthesized ${data.byteLength} bytes (${cleaned.length} chars) via ${url}`);
+    return data;
+  }
   async synthesize(text, o) {
     if (o.signal.aborted) throw new Error("aborted");
     const cleaned = cleanSpeechText(text);
@@ -1563,29 +1594,22 @@ var EdgeTts = class {
     o.signal.addEventListener("abort", onAbort, { once: true });
     const timer = setTimeout(() => ctrl.abort(), 3e4);
     try {
-      const res = await fetch(this.endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: cleaned,
-          rate: moodRate(o.mood),
-          pitch: moodPitch(o.mood),
-          voice: this.c.voiceHi || this.c.voice || "hi-IN-SwaraNeural"
-        }),
-        signal: ctrl.signal
-      });
-      if (!res.ok) {
-        const msg = await res.text().catch(() => res.statusText);
-        this.note(`error ${res.status} from ${this.endpoint}: ${String(msg).slice(0, 160)}`);
-        throw new Error(`TTS ${res.status}: ${String(msg).slice(0, 160)}`);
+      const targets = this.endpoint === this.fallbackEndpoint ? [this.endpoint] : Date.now() < this.primarySkipUntil ? [this.fallbackEndpoint, this.endpoint] : [this.endpoint, this.fallbackEndpoint];
+      let lastErr = null;
+      for (const url of targets) {
+        if (ctrl.signal.aborted) throw new Error("aborted");
+        try {
+          const data = await this.requestAudio(url, cleaned, o.mood, ctrl.signal);
+          if (url === this.endpoint) this.primarySkipUntil = 0;
+          return data;
+        } catch (err) {
+          lastErr = err;
+          if (url === this.endpoint && this.endpoint !== this.fallbackEndpoint) {
+            this.primarySkipUntil = Date.now() + 6e4;
+          }
+        }
       }
-      const data = new Uint8Array(await res.arrayBuffer());
-      if (data.byteLength === 0) {
-        this.note(`error: sidecar ${this.endpoint} returned 0 bytes for ${cleaned.length} chars`);
-        throw new Error("TTS sidecar returned empty audio");
-      }
-      this.note(`synthesized ${data.byteLength} bytes (${cleaned.length} chars) via ${this.endpoint}`);
-      return data;
+      throw lastErr ?? new Error("TTS synthesis failed");
     } catch (e) {
       if (!o.signal.aborted) this.note(`error: ${e instanceof Error ? e.message : String(e)}`);
       throw e;

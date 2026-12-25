@@ -587,6 +587,7 @@ var ERROR_COOLDOWN_MS = 15e3;
 var SECRET_PATTERNS = [
   /gsk_[A-Za-z0-9]{16,}/g,
   /AIza[A-Za-z0-9_-]{10,}/g,
+  /AQ\.[A-Za-z0-9._-]{16,}/g,
   /sk-[A-Za-z0-9_-]{16,}/g,
   /Bearer\s+[A-Za-z0-9._-]{12,}/gi
 ];
