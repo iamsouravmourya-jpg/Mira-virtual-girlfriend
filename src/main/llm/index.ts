@@ -1,14 +1,15 @@
 import type { AppConfig } from '../config';
+import type { LlmHealthProvider } from '../self/awareness';
 import type { LlmEvent, LlmProvider } from './types';
 import { GeminiProvider } from './gemini';
 import { OpenAiCompatProvider } from './openai';
 import { LocalLlmProvider } from './local';
 
-const FIRST_TOKEN_TIMEOUT_MS = 8_500; // no content -> quickly fail over to the other provider
-const HARD_TIMEOUT_MS = 60_000; // absolute cap per provider attempt
-const NOOP_LIFETIME_MS = 10_000; // stream produced nothing for this long mid-turn -> give up on it
-const RATE_LIMIT_COOLDOWN_MS = 60_000; // pause a 429'd provider so subsequent turns skip it immediately
-const ERROR_COOLDOWN_MS = 15_000; // brief pause after timeout/5xx error
+const FIRST_TOKEN_TIMEOUT_MS = 8_500;
+const HARD_TIMEOUT_MS = 60_000;
+const NOOP_LIFETIME_MS = 10_000;
+const RATE_LIMIT_COOLDOWN_MS = 60_000;
+const ERROR_COOLDOWN_MS = 15_000;
 
 const SECRET_PATTERNS: RegExp[] = [
   /gsk_[A-Za-z0-9]{16,}/g,
@@ -18,7 +19,6 @@ const SECRET_PATTERNS: RegExp[] = [
   /Bearer\s+[A-Za-z0-9._-]{12,}/gi,
 ];
 
-/** Defense in depth: provider error bodies must never echo a credential into logs. */
 export function redactSecrets(text: string): string {
   let out = text;
   for (const re of SECRET_PATTERNS) out = out.replace(re, '[redacted]');
@@ -26,7 +26,6 @@ export function redactSecrets(text: string): string {
 }
 
 export function providerLabel(name: string): string {
-
   const n = name.toLowerCase();
   if (n.includes('gemini')) return 'Gemini';
   if (n.includes('groq')) return 'Groq';
@@ -35,19 +34,31 @@ export function providerLabel(name: string): string {
   return name;
 }
 
-/**
- * Ordered provider chain with per-attempt timeouts.
- * Falls through to the next provider on network error, HTTP 401/404/429/5xx, missing model,
- * timeout (no first token / stalled stream), or an empty stream. Once a provider has emitted
- * content we never re-run the turn on another provider, so speech is never duplicated.
- */
-class ChainLlmProvider implements LlmProvider {
+class ChainLlmProvider implements LlmProvider, LlmHealthProvider {
   readonly name: string;
   private readonly cooldownUntil = new Map<string, number>();
   private rrCursor = 0;
 
   constructor(private readonly candidates: LlmProvider[], private readonly log: (m: string) => void) {
     this.name = candidates.map((c) => c.name).join('+');
+  }
+
+  getHealthSnapshot(): {
+    activePrimary: string;
+    providers: Record<string, { healthy: boolean; cooldownRemainingSec: number }>;
+  } {
+    const now = Date.now();
+    const providers: Record<string, { healthy: boolean; cooldownRemainingSec: number }> = {};
+    let activePrimary = 'local';
+    for (const c of this.candidates) {
+      const until = this.cooldownUntil.get(c.name) ?? 0;
+      const rem = until > now ? Math.ceil((until - now) / 1000) : 0;
+      providers[c.name] = { healthy: rem === 0, cooldownRemainingSec: rem };
+      if (activePrimary === 'local' && c.name !== 'local' && rem === 0) {
+        activePrimary = c.name;
+      }
+    }
+    return { activePrimary, providers };
   }
 
   private remoteCandidates(): LlmProvider[] {
@@ -68,18 +79,12 @@ class ChainLlmProvider implements LlmProvider {
     if (this.cooldownUntil.has(provider)) this.cooldownUntil.delete(provider);
   }
 
-  /**
-   * Orders remote providers for load balancing + resilience:
-   * - Rotates start index round-robin so Groq & Gemini share load evenly (avoids rate limits).
-   * - Puts healthy (non-cooled-down) providers first; cooled-down ones are only tried as last resort.
-   */
   private orderForTurn(preferVision: boolean): LlmProvider[] {
     const remotes = this.remoteCandidates();
     if (remotes.length === 0) return [];
     const now = Date.now();
     let ordered: LlmProvider[];
     if (preferVision) {
-      // Gemini handles inline image bytes natively; skip Groq text models when Gemini is present.
       const gemini = remotes.filter((c) => c.name === 'gemini');
       ordered = gemini.length > 0 ? gemini : [...remotes];
     } else {
@@ -124,7 +129,7 @@ class ChainLlmProvider implements LlmProvider {
             armNoop();
           }
           if (req.signal.aborted) return;
-          if (ctrl.signal.aborted && emitted) return; // partial reply: stop cleanly, never restart the turn
+          if (ctrl.signal.aborted && emitted) return;
           yield ev;
         }
         if (firstToken) {
@@ -146,10 +151,9 @@ class ChainLlmProvider implements LlmProvider {
           hardStop = null;
         }
         req.signal.removeEventListener('abort', onOuterAbort);
-        ctrl.abort(); // ensure any lingering fetch body is released
+        ctrl.abort();
       }
     }
-    // Terminal candidate is always the local provider: canned Hinglish assistant reply.
     const local = this.candidates[this.candidates.length - 1]!;
     for await (const ev of local.stream(req)) yield ev;
   }
@@ -210,8 +214,6 @@ function buildGroq(c: AppConfig): LlmProvider {
     baseUrl: c.GROQ_BASE_URL ?? 'https://api.groq.com/openai/v1',
     apiKey: c.GROQ_API_KEY ?? '',
     model: c.GROQ_MODEL ?? c.LLM_MODEL ?? 'openai/gpt-oss-120b',
-    // Groq's current catalog has no vision-capable text model; vision calls fail here and
-    // the chain transparently retries on Gemini (which accepts inline image parts).
     visionModel: c.VISION_MODEL ?? 'openai/gpt-oss-120b',
     utilityModel: c.UTILITY_MODEL ?? 'openai/gpt-oss-20b',
   });
@@ -230,9 +232,9 @@ function buildCompat(c: AppConfig): LlmProvider | null {
 }
 
 export interface LlmStack {
-  provider: LlmProvider;
-  label: string; // primary provider shown in the UI badge (Groq / Gemini / Local / ...)
-  chain: string[]; // ordered fallback chain, also used for startup logging
+  provider: LlmProvider & LlmHealthProvider;
+  label: string;
+  chain: string[];
 }
 
 function buildStack(c: AppConfig, log: (m: string) => void): LlmStack {
@@ -265,7 +267,6 @@ export function createLlm(c: AppConfig, log: (m: string) => void = defaultLog): 
   return buildStack(c, log);
 }
 
-/** Kept for server.ts compatibility: returns the chain provider itself. */
 export function tryCreateLlm(c: AppConfig, log: (m: string) => void = defaultLog): LlmProvider {
   return buildStack(c, log).provider;
 }

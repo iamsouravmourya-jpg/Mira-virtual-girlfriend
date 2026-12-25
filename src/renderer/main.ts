@@ -2,7 +2,7 @@ import './web-bridge';
 import { AvatarStage, type SceneName } from './avatar';
 import { AudioPlayer } from './audio';
 import { MicRecorder } from './mic';
-import type { AssistantState } from '../shared/ipc';
+import type { AssistantState, DagSummary, ElevationScope, SelfStateSnapshot } from '../shared/ipc';
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -14,11 +14,10 @@ const stage = new AvatarStage($<HTMLCanvasElement>('stage'));
 const mic = new MicRecorder();
 const player = new AudioPlayer(
   (mood) => stage.setMood(mood),
-  (utteranceId) => {
+  (utteranceId, epoch) => {
     stage.setMood('calm');
     stage.resetMouth();
-    window.setTimeout(() => mic.setPaused(false), 650);
-    window.mira.send('audio:ended', { utteranceId });
+    window.mira.send('audio:ended', { utteranceId, epoch });
   },
   () => stage.resetMouth(),
 );
@@ -50,7 +49,11 @@ stage.onFrame = (): void => {
 
 const bubble = $('bubble');
 const card = $('confirm');
+const cardTitle = $('confirm-title');
 const cardText = $('confirm-text');
+const cardMeta = $('confirm-meta');
+const basicActions = $('confirm-basic-actions');
+const elevActions = $('confirm-elevation-actions');
 const chatLog = $('chat-log');
 const actionLog = $('action-log');
 const stateText = $('state-text');
@@ -66,10 +69,14 @@ const stageWrap = $('stage-wrap');
 const vrmInput = $<HTMLInputElement>('vrm-file');
 const llmBadge = $('llm-badge');
 const ctInd = $('ct-ind');
+const selfBox = $('self-awareness-box');
+const dagList = $('dag-list');
 
 const tabChat = $('tab-chat');
+const tabTasks = $('tab-tasks');
 const tabSys = $('tab-sys');
 const paneChat = $('pane-chat');
+const paneTasks = $('pane-tasks');
 const paneSys = $('pane-sys');
 const clearBtn = $('clear-chat');
 
@@ -78,17 +85,20 @@ let pending: string | null = null;
 let wakeEnabled = true;
 let micInitError: string | null = null;
 
-const setTab = (tab: 'chat' | 'sys'): void => {
-  const isChat = tab === 'chat';
-  tabChat.classList.toggle('active', isChat);
-  tabSys.classList.toggle('active', !isChat);
-  tabChat.setAttribute('aria-selected', String(isChat));
-  tabSys.setAttribute('aria-selected', String(!isChat));
-  paneChat.hidden = !isChat;
-  paneSys.hidden = isChat;
-  clearBtn.hidden = !isChat;
+const setTab = (tab: 'chat' | 'tasks' | 'sys'): void => {
+  tabChat.classList.toggle('active', tab === 'chat');
+  tabTasks.classList.toggle('active', tab === 'tasks');
+  tabSys.classList.toggle('active', tab === 'sys');
+  tabChat.setAttribute('aria-selected', String(tab === 'chat'));
+  tabTasks.setAttribute('aria-selected', String(tab === 'tasks'));
+  tabSys.setAttribute('aria-selected', String(tab === 'sys'));
+  paneChat.hidden = tab !== 'chat';
+  paneTasks.hidden = tab !== 'tasks';
+  paneSys.hidden = tab !== 'sys';
+  clearBtn.hidden = tab !== 'chat';
 };
 tabChat.onclick = (): void => setTab('chat');
+tabTasks.onclick = (): void => setTab('tasks');
 tabSys.onclick = (): void => setTab('sys');
 
 const syncSceneButtons = (scene: SceneName): void => {
@@ -130,6 +140,70 @@ const appendChat = (role: 'user' | 'assistant', text: string): void => {
   chatLog.appendChild(div);
   while (chatLog.childElementCount > 60) chatLog.firstElementChild?.remove();
   chatLog.scrollTop = chatLog.scrollHeight;
+};
+
+const renderSelfState = (s: SelfStateSnapshot): void => {
+  const procs = Object.values(s.processes)
+    .map((p) => `${p.name}:${p.status}${p.pid ? `(${p.pid})` : ''}`)
+    .join(', ') || 'in-process';
+  const providers = Object.entries(s.llm.providers)
+    .map(([k, v]) => `${k}:${v.healthy ? 'ok' : `cool ${v.cooldownRemainingSec}s`}`)
+    .join(', ');
+  const roots = s.sandbox.authorizedRoots.join(' | ') || 'none';
+  selfBox.textContent = [
+    `Audio: ${s.audio.phase} (epoch=${s.audio.epoch}, mic=${s.audio.micPaused ? 'paused' : 'live'})`,
+    `LLM: ${providers}`,
+    `Procs: ${procs}`,
+    `DAGs: ${s.tasks.activeDagCount} active (${s.tasks.runningNodes.length} running)`,
+    `Roots: ${roots}`,
+  ].join('\n');
+};
+
+const renderDags = (dags: DagSummary[]): void => {
+  dagList.replaceChildren();
+  if (!dags.length) {
+    dagList.textContent = 'No background workflows queued yet.';
+    return;
+  }
+  for (const d of dags) {
+    const cardEl = document.createElement('div');
+    cardEl.className = 'dag-card';
+
+    const head = document.createElement('div');
+    head.className = 'dag-head';
+    const title = document.createElement('div');
+    title.className = 'dag-title';
+    title.textContent = d.title;
+    const status = document.createElement('span');
+    status.className = 'dag-status';
+    status.textContent = d.status.toUpperCase();
+    head.append(title, status);
+
+    const nodes = document.createElement('div');
+    nodes.className = 'dag-nodes';
+    for (const n of d.nodes) {
+      const row = document.createElement('div');
+      row.className = 'dag-node';
+      const label = document.createElement('span');
+      label.textContent = `[${n.workerRole}] ${n.title}`;
+      const nState = document.createElement('span');
+      nState.className = 'n-state';
+      nState.textContent = n.status;
+      row.append(label, nState);
+      nodes.appendChild(row);
+    }
+
+    cardEl.append(head, nodes);
+    if (d.status === 'queued' || d.status === 'running' || d.status === 'waiting_approval') {
+      const cancelBtn = document.createElement('button');
+      cancelBtn.className = 'dag-cancel';
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel Workflow';
+      cancelBtn.onclick = (): void => window.mira.send('dag:cancel', { dagId: d.id });
+      cardEl.appendChild(cancelBtn);
+    }
+    dagList.appendChild(cardEl);
+  }
 };
 
 const notice = (message: string): void => {
@@ -240,15 +314,25 @@ window.mira.on('mic:stop', ({ turnId }) => {
     }
   });
 });
+window.mira.on('mic:resume', ({ epoch }) => {
+  mic.setPaused(false, epoch);
+});
+window.mira.on('audio:phase', ({ phase, epoch }) => {
+  if (phase === 'SPEAKING') {
+    mic.setPaused(true, epoch);
+  } else if (phase === 'IDLE' || phase === 'LISTENING') {
+    mic.setPaused(false, epoch);
+  }
+});
 window.mira.on('audio:chunk', (c) => {
   player.unlock();
-  mic.setPaused(true);
+  mic.setPaused(true, c.epoch);
   stage.setSpeaking(true);
   player.enqueue(c);
 });
-window.mira.on('audio:stop', () => {
-  player.stop();
-  mic.setPaused(false);
+window.mira.on('audio:stop', ({ epoch }) => {
+  player.stop(epoch);
+  mic.setPaused(false, epoch);
   stage.resetMouth();
   stage.setMood('calm');
 });
@@ -259,8 +343,16 @@ window.mira.on('stage:action', (act) => {
   else if (act.pose === 'shy') stage.triggerShy();
   else if (act.pose === 'walk') stage.walkTo(act.walkTo);
 });
+
 const TOOL_HUD_LABELS: Record<string, string> = {
   inspect_screen: 'Reading Screen...',
+  capture_and_inspect_screen: 'Scanning Screen...',
+  uia_inspect: 'Inspecting Win11 UIA...',
+  uia_act: 'Acting via UIA...',
+  search_workspace: 'Searching Workspace...',
+  read_workspace_file: 'Reading File...',
+  self_diagnose: 'Self-Diagnosing...',
+  start_background_task: 'Queuing DAG Task...',
   browser_list_tabs: 'Checking Tabs...',
   browser_read_tab: 'Reading Tab...',
   browser_read_site: 'Reading Website...',
@@ -274,10 +366,10 @@ const TOOL_HUD_LABELS: Record<string, string> = {
   read_clipboard: 'Reading Clipboard...',
   write_clipboard: 'Copying Text...',
   search_memory: 'Checking Memory...',
-  remember_fact: 'Saving Memory...',
+  save_memory: 'Saving Memory...',
   open_app: 'Opening App...',
-  click_element: 'Clicking Element...',
-  press_key: 'Pressing Key...',
+  click_at: 'Clicking Element...',
+  press_hotkey: 'Pressing Key...',
 };
 
 const friendlyToolLabel = (logText: string): string | null => {
@@ -335,9 +427,24 @@ window.mira.on('sys:stats', (s) => {
   $('ram-gb').textContent = `${s.ramUsedGb} / ${s.ramTotalGb} GB`;
   $('uptime-val').textContent = `${s.uptimeMin} min`;
 });
+window.mira.on('self:state', (s) => renderSelfState(s));
+window.mira.on('dag:snapshot', ({ dags }) => renderDags(dags));
+
 window.mira.on('confirm:request', (r) => {
   pending = r.id;
   cardText.textContent = r.summary;
+  if (r.elevation) {
+    cardTitle.textContent = 'Civic-Sense Sandbox Elevation Request';
+    cardMeta.textContent = `Path: ${r.elevation.targetPath}\nOperation: ${r.elevation.operation} | Agent: ${r.elevation.requestingAgent}`;
+    cardMeta.hidden = false;
+    basicActions.hidden = true;
+    elevActions.hidden = false;
+  } else {
+    cardTitle.textContent = 'Confirmation Required';
+    cardMeta.hidden = true;
+    basicActions.hidden = false;
+    elevActions.hidden = true;
+  }
   card.hidden = false;
   stage.setAssistantState('acting', 'Awaiting Approval');
 });
@@ -348,11 +455,15 @@ window.mira.on('confirm:dismiss', ({ id }) => {
   }
 });
 
-const answer = (approved: boolean): void => {
-  if (pending) window.mira.send('confirm:response', { id: pending, approved });
+const answer = (approved: boolean, scope?: ElevationScope): void => {
+  if (pending) window.mira.send('confirm:response', { id: pending, approved, scope });
 };
 $('allow').onclick = (): void => answer(true);
 $('deny').onclick = (): void => answer(false);
+$('elev-once').onclick = (): void => answer(true, 'once');
+$('elev-session').onclick = (): void => answer(true, 'session');
+$('elev-root').onclick = (): void => answer(true, 'add_authorized_root');
+$('elev-deny').onclick = (): void => answer(false);
 
 $('mic-btn').onclick = (): void => {
   player.unlock();
@@ -368,7 +479,7 @@ clearBtn.onclick = (): void => {
   chatLog.replaceChildren();
 };
 
-appendChat('assistant', 'जी Sourav Sir! मैं Ammu हूँ, आपकी personal AI assistant। बताइए आज क्या काम करना है?');
+appendChat('assistant', 'जी Sourav Sir! मैं Ammu हूँ, आपकी Windows 11 OS Intelligence और personal AI assistant। बताइए आज क्या काम करना है?');
 
 wakeBtn.onclick = (): void => {
   wakeEnabled = !wakeEnabled;
@@ -426,13 +537,6 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-/**
- * Interactive-surface tracker for Click-Through Mode. While the overlay ignores mouse
- * events (forward:true), only mousemove is delivered to this page — pointerenter/leave
- * never fire, which is why hovering previously failed to re-enable clicks. Hit-testing
- * document.elementFromPoint on every forwarded mousemove is reliable, and the leave
- * side is debounced ~120ms so an in-progress click never loses its target.
- */
 const INTERACTIVE_SELECTOR = '[data-interactive], button, input, textarea, select, a[href], #topbar, #bar, #sheet, #bubble, #confirm';
 let hoverInteractive = false;
 let interactiveLeaveTimer = 0;

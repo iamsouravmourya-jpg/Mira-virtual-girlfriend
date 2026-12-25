@@ -20,9 +20,7 @@ export const toAudioBytes = (d: unknown): Uint8Array | null => {
 
 /**
  * Single reused Web Audio API player + AnalyserNode.
- * AudioContext is created lazily and resumed on user gesture to satisfy browser autoplay rules.
- * If decodeAudioData rejects a chunk (e.g. odd MP3 framing), playback falls back to a clean
- * HTMLAudioElement so a reply can never stall silently in the Speaking state.
+ * Tracks utteranceId AND epoch so stale chunks/callbacks after a barge-in never trigger or unpause the mic.
  */
 export class AudioPlayer {
   private ctx: AudioContext | null = null;
@@ -30,6 +28,7 @@ export class AudioPlayer {
   private nextAt = 0;
   private gen = 0;
   private currentUtteranceId: string | null = null;
+  private currentEpoch = 0;
   private chain: Promise<void> = Promise.resolve();
   private sources = new Set<AudioBufferSourceNode>();
   private fallbacks = new Set<HTMLAudioElement>();
@@ -38,7 +37,7 @@ export class AudioPlayer {
 
   constructor(
     private readonly onMood: (m: Mood) => void,
-    private readonly onEnded: (utteranceId: string) => void,
+    private readonly onEnded: (utteranceId: string, epoch: number) => void,
     private readonly onResetMouth?: () => void,
   ) {}
 
@@ -57,11 +56,17 @@ export class AudioPlayer {
 
   private ensureContext(): { ctx: AudioContext; analyser: AnalyserNode } {
     if (!this.ctx) {
-      this.ctx = new AudioContext({ latencyHint: 'interactive' });
-      this.analyserNode = this.ctx.createAnalyser();
+      const ctx = new AudioContext({ latencyHint: 'interactive' });
+      ctx.onstatechange = (): void => {
+        if (ctx.state === 'suspended' && this.isPlaying) {
+          void ctx.resume().catch(() => undefined);
+        }
+      };
+      this.ctx = ctx;
+      this.analyserNode = ctx.createAnalyser();
       this.analyserNode.fftSize = 1024;
       this.analyserNode.smoothingTimeConstant = 0.35;
-      this.analyserNode.connect(this.ctx.destination);
+      this.analyserNode.connect(ctx.destination);
       this.onAnalyserReady?.(this.analyserNode);
     }
     return { ctx: this.ctx, analyser: this.analyserNode! };
@@ -77,10 +82,18 @@ export class AudioPlayer {
 
   /** Decode strictly in arrival order (decodeAudioData is async and can otherwise reorder sentences). */
   enqueue(c: AudioChunk): void {
-    if (this.currentUtteranceId && this.currentUtteranceId !== c.utteranceId) {
-      this.stop(); // prevent overlapping voices when a new reply starts
+    const chunkEpoch = typeof c.epoch === 'number' ? c.epoch : 0;
+    if (chunkEpoch > 0 && chunkEpoch < this.currentEpoch) {
+      return; // drop stale chunk from pre-barge-in epoch
+    }
+    if (
+      (this.currentUtteranceId && this.currentUtteranceId !== c.utteranceId) ||
+      (chunkEpoch > this.currentEpoch && this.currentEpoch > 0)
+    ) {
+      this.stop(chunkEpoch);
     }
     this.currentUtteranceId = c.utteranceId;
+    this.currentEpoch = Math.max(this.currentEpoch, chunkEpoch);
     const gen = this.gen;
     const { ctx, analyser } = this.ensureContext();
     if (ctx.state === 'suspended') {
@@ -93,10 +106,11 @@ export class AudioPlayer {
         if (c.last) {
           await this.waitIdle(gen);
           if (gen === this.gen) {
+            const endedEpoch = this.currentEpoch;
             this.currentUtteranceId = null;
             this.nextAt = 0;
             this.onResetMouth?.();
-            this.onEnded(c.utteranceId);
+            this.onEnded(c.utteranceId, endedEpoch);
           }
           return;
         }
@@ -129,13 +143,13 @@ export class AudioPlayer {
 
           src.onended = (): void => {
             this.sources.delete(src);
-            if (this.sources.size === 0) {
+            if (this.sources.size === 0 && this.fallbacks.size === 0) {
               this.onResetMouth?.();
             }
           };
         } catch (e) {
           console.warn('[ammu] audio decode failed, using <audio> fallback:', e);
-          await this.playFallback(bytes, gen, c.mood);
+          await this.playFallback(bytes, gen, c.mood, c.mime || 'audio/mpeg');
         }
       })
       .catch((e: unknown) => {
@@ -145,7 +159,7 @@ export class AudioPlayer {
   }
 
   /** HTMLAudioElement fallback for chunks decodeAudioData rejects; still keeps queue order + ended signal. */
-  private playFallback(bytes: Uint8Array, gen: number, mood: Mood): Promise<void> {
+  private playFallback(bytes: Uint8Array, gen: number, mood: Mood, mime: string): Promise<void> {
     return new Promise((resolve) => {
       let settled = false;
       let timer = 0;
@@ -168,7 +182,7 @@ export class AudioPlayer {
         resolve();
       };
       try {
-        url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'audio/mpeg' }));
+        url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
         el = new Audio(url);
         this.fallbacks.add(el);
         el.onended = done;
@@ -197,7 +211,10 @@ export class AudioPlayer {
   }
 
   /** Stop all active playback immediately and reset lip-sync mouth state. */
-  stop(): void {
+  stop(minEpoch?: number): void {
+    if (typeof minEpoch === 'number' && minEpoch > this.currentEpoch) {
+      this.currentEpoch = minEpoch;
+    }
     this.gen++;
     for (const s of this.sources) {
       try {

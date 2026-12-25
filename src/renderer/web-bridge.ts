@@ -2,11 +2,14 @@ import { SentenceSplitter, stripMoodTags } from '../voice/sentence';
 import { VoiceQueue } from './voice-queue';
 import type {
   AssistantState,
+  AudioPhase,
+  DagSummary,
   MainToRendererEvents,
   MicWire,
   MiraApi,
   Mood,
   RendererToMainEvents,
+  SelfStateSnapshot,
   SystemStats,
 } from '../shared/ipc';
 
@@ -38,7 +41,13 @@ export function installWebBridge(): void {
     for (const cb of set) (cb as Listener<K>)(payload);
   };
 
+  let bearerToken = '';
+  const authHeaders = (): Record<string, string> =>
+    bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {};
+
   let state: AssistantState = 'idle';
+  let phase: AudioPhase = 'IDLE';
+  let epoch = 1;
   let activeChatCtrl: AbortController | null = null;
   let activeTurnId = '';
   let history: { role: 'user' | 'assistant'; content: string }[] = [];
@@ -55,14 +64,26 @@ export function installWebBridge(): void {
   } | null = null;
   let browserListening = false;
 
+  const PHASE_MAP: Record<AssistantState, AudioPhase> = {
+    idle: 'IDLE',
+    listening: 'LISTENING',
+    transcribing: 'TRANSCRIBING',
+    thinking: 'THINKING',
+    acting: 'THINKING',
+    speaking: 'SPEAKING',
+  };
+
   const setState = (next: AssistantState): void => {
     state = next;
+    phase = PHASE_MAP[next];
+    emit('audio:phase', { phase, epoch });
     emit('state:change', { state: next });
     if (next === 'thinking' || next === 'acting') emit('avatar:mood', { mood: 'thinking' });
   };
 
   const voiceQueue = new VoiceQueue({
     endpoint: TTS_ENDPOINT,
+    getHeaders: authHeaders,
     onChunk: (chunk) => emit('audio:chunk', chunk),
     onSpeakingStart: () => setState('speaking'),
     onMoodChange: (mood: Mood) => emit('avatar:mood', { mood }),
@@ -88,9 +109,24 @@ export function installWebBridge(): void {
       emit('mic:stop', { turnId: pttTurnId });
       pttTurnId = null;
     }
-    emit('audio:stop', { reason });
+    epoch++;
+    emit('audio:stop', { reason, epoch });
     emit('avatar:mood', { mood: 'calm' });
     setState('idle');
+    emit('mic:resume', { epoch });
+  };
+
+  const ensureAuth = async (): Promise<void> => {
+    if (bearerToken) return;
+    try {
+      const res = await fetch('/api/auth/bootstrap');
+      if (res.ok) {
+        const data = (await res.json()) as { mode?: string; token?: string };
+        if (data.token) bearerToken = data.token;
+      }
+    } catch {
+      /* ignore transient bootstrap errors */
+    }
   };
 
   const runChat = async (rawText: string): Promise<void> => {
@@ -98,8 +134,11 @@ export function installWebBridge(): void {
     if (!text) return;
 
     cancelTurn('barge_in');
+    await ensureAuth();
     const turnId = crypto.randomUUID();
     activeTurnId = turnId;
+    epoch++;
+    const turnEpoch = epoch;
     const ctrl = new AbortController();
     activeChatCtrl = ctrl;
 
@@ -109,7 +148,7 @@ export function installWebBridge(): void {
         text,
       );
     setState(isTaskPrompt ? 'acting' : 'thinking');
-    voiceQueue.begin(turnId, 'calm');
+    voiceQueue.begin(turnId, 'calm', turnEpoch);
 
     const splitter = new SentenceSplitter();
     let rawReply = '';
@@ -117,7 +156,7 @@ export function installWebBridge(): void {
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ text, history: history.slice(-12) }),
         signal: ctrl.signal,
       });
@@ -149,33 +188,33 @@ export function installWebBridge(): void {
               try {
                 data = JSON.parse(dataStr) as Record<string, unknown>;
               } catch {
-                data = null; // partial/keep-alive chunk: skip, stream continues
+                data = null;
               }
               if (data) {
-              if (eventName === 'delta' && typeof data.text === 'string') {
-                rawReply += data.text;
-                for (const utt of splitter.push(data.text)) {
-                  voiceQueue.enqueue(utt);
-                }
-              } else if (eventName === 'stage') {
-                emit('stage:action', {
-                  scene: data.scene as 'terrace' | 'garden' | 'room' | undefined,
-                  pose: data.pose as 'wave' | 'walk' | 'shy' | 'calm' | undefined,
-                  walkTo: typeof data.walkTo === 'number' ? data.walkTo : undefined,
-                });
-              } else if (eventName === 'tool') {
-                const name = String(data.name ?? 'tool');
-                if (data.status === 'start') {
-                  emit('action:log', { text: `▶ ${name}()` });
-                } else {
-                  emit('action:log', {
-                    text: `${data.ok ? '✓' : '✗'} ${name}: ${String(data.message ?? '')}`,
-                    ok: Boolean(data.ok),
+                if (eventName === 'delta' && typeof data.text === 'string') {
+                  rawReply += data.text;
+                  for (const utt of splitter.push(data.text)) {
+                    voiceQueue.enqueue(utt);
+                  }
+                } else if (eventName === 'stage') {
+                  emit('stage:action', {
+                    scene: data.scene as 'terrace' | 'garden' | 'room' | undefined,
+                    pose: data.pose as 'wave' | 'walk' | 'shy' | 'calm' | undefined,
+                    walkTo: typeof data.walkTo === 'number' ? data.walkTo : undefined,
                   });
+                } else if (eventName === 'tool') {
+                  const name = String(data.name ?? 'tool');
+                  if (data.status === 'start') {
+                    emit('action:log', { text: `▶ ${name}()` });
+                  } else {
+                    emit('action:log', {
+                      text: `${data.ok ? '✓' : '✗'} ${name}: ${String(data.message ?? '')}`,
+                      ok: Boolean(data.ok),
+                    });
+                  }
+                } else if (eventName === 'error') {
+                  emit('notice', { level: 'error', message: String(data.message ?? 'LLM stream error') });
                 }
-              } else if (eventName === 'error') {
-                emit('notice', { level: 'error', message: String(data.message ?? 'LLM stream error') });
-              }
               }
             }
           } else if (line === '') {
@@ -200,6 +239,7 @@ export function installWebBridge(): void {
         activeChatCtrl = null;
         emit('avatar:mood', { mood: 'calm' });
         setState('idle');
+        emit('mic:resume', { epoch: turnEpoch });
       }
     } catch (err) {
       if (!ctrl.signal.aborted) {
@@ -207,6 +247,7 @@ export function installWebBridge(): void {
         emit('notice', { level: 'error', message: msg });
         emit('avatar:mood', { mood: 'calm' });
         setState('idle');
+        emit('mic:resume', { epoch: turnEpoch });
       }
     } finally {
       if (activeChatCtrl === ctrl && state !== 'speaking') {
@@ -231,7 +272,7 @@ export function installWebBridge(): void {
       try {
         speechRecognition.stop();
       } catch {
-        /* ignore stop errors when already ended */
+        /* ignore stop errors */
       }
       setState('idle');
       return;
@@ -248,11 +289,8 @@ export function installWebBridge(): void {
     rec.onresult = (ev) => {
       const phrase = ev.results[0]?.[0]?.transcript?.trim();
       browserListening = false;
-      if (phrase) {
-        void runChat(phrase);
-      } else {
-        setState('idle');
-      }
+      if (phrase) void runChat(phrase);
+      else setState('idle');
     };
     rec.onerror = (ev) => {
       browserListening = false;
@@ -308,10 +346,11 @@ export function installWebBridge(): void {
       return;
     }
     setState('transcribing');
+    await ensureAuth();
     try {
       const res = await fetch('/api/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({ audioBase64: bytesToBase64(bytes), mime: m.mime }),
       });
       if (!res.ok) throw new Error(`STT ${res.status}`);
@@ -338,28 +377,38 @@ export function installWebBridge(): void {
   };
 
   const pollStats = async (): Promise<void> => {
+    await ensureAuth();
     try {
-      const res = await fetch('/api/stats');
-      if (res.ok) emit('sys:stats', (await res.json()) as SystemStats);
+      const headers = authHeaders();
+      const [statsRes, selfRes, dagsRes] = await Promise.all([
+        fetch('/api/stats', { headers }),
+        fetch('/api/self-state', { headers }),
+        fetch('/api/dags', { headers }),
+      ]);
+      if (statsRes.ok) emit('sys:stats', (await statsRes.json()) as SystemStats);
+      if (selfRes.ok) emit('self:state', (await selfRes.json()) as SelfStateSnapshot);
+      if (dagsRes.ok) {
+        const d = (await dagsRes.json()) as { dags?: DagSummary[] };
+        if (Array.isArray(d.dags)) emit('dag:snapshot', { dags: d.dags });
+      }
     } catch {
       /* ignore transient fetch errors */
     }
   };
 
   const pollHealth = async (): Promise<void> => {
+    await ensureAuth();
     try {
       const res = await fetch('/api/health');
       if (!res.ok) return;
       const data = (await res.json()) as {
         llmProvider?: string | null;
         sttConfigured?: boolean;
-        avatarPresent?: boolean;
+        llmChain?: string[];
       };
       sttConfigured = Boolean(data.sttConfigured);
       const raw = String(data.llmProvider ?? 'local').toLowerCase();
-      const chainList = Array.isArray((data as { llmChain?: string[] }).llmChain)
-        ? ((data as { llmChain?: string[] }).llmChain as string[])
-        : raw.split('+');
+      const chainList = Array.isArray(data.llmChain) ? data.llmChain : raw.split('+');
       const hasGemini = raw.includes('gemini') || chainList.includes('gemini');
       const hasGroq = raw.includes('groq') || chainList.includes('groq');
       const label = hasGemini && hasGroq ? 'Groq + Gemini' : hasGemini ? 'Gemini' : hasGroq ? 'Groq' : 'Local';
@@ -385,9 +434,8 @@ export function installWebBridge(): void {
     },
     send<K extends keyof RendererToMainEvents>(ch: K, p: RendererToMainEvents[K]) {
       if (ch === 'ui:ready') {
-        void pollHealth();
-        void pollStats();
-        window.setInterval(() => void pollStats(), 2000);
+        void pollHealth().then(() => pollStats());
+        window.setInterval(() => void pollStats(), 2500);
       } else if (ch === 'chat:send') {
         void runChat((p as RendererToMainEvents['chat:send']).text);
       } else if (ch === 'chat:stop') {
@@ -412,11 +460,12 @@ export function installWebBridge(): void {
       } else if (ch === 'mic:error') {
         emit('action:log', { text: (p as RendererToMainEvents['mic:error']).message, ok: false });
       } else if (ch === 'audio:ended') {
-        const id = (p as RendererToMainEvents['audio:ended']).utteranceId;
-        if (id === activeTurnId) {
+        const ended = p as RendererToMainEvents['audio:ended'];
+        if (ended.utteranceId === activeTurnId && ended.epoch === epoch) {
           activeChatCtrl = null;
           emit('avatar:mood', { mood: 'calm' });
           setState('idle');
+          window.setTimeout(() => emit('mic:resume', { epoch }), 220);
         }
       } else if (ch === 'ui:maximize') {
         if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);

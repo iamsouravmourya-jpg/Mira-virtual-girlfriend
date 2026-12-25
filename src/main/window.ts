@@ -20,6 +20,17 @@ export function resolveRendererEntry(envUrl: string | undefined, mainDir: string
   return { kind: 'file', value: path.resolve(mainDir, '..', 'renderer', 'index.html') };
 }
 
+function isLocalOrFileRendererUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  if (rawUrl.startsWith('file://')) return true;
+  try {
+    const u = new URL(rawUrl);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && (u.hostname === '127.0.0.1' || u.hostname === 'localhost');
+  } catch {
+    return false;
+  }
+}
+
 export class OverlayWindow {
   readonly win: BrowserWindow;
   private clickThrough = false;
@@ -27,12 +38,10 @@ export class OverlayWindow {
   private confirmPending = false;
 
   constructor() {
-    // workArea is already DPI-corrected (CSS px) on 125%/150% Windows scaling.
     const wa = screen.getPrimaryDisplay().workArea;
     const margin = Math.max(16, Math.round(wa.width * 0.02));
     const w = Math.max(480, Math.min(1400, wa.width - 2 * margin));
     const h = Math.max(420, Math.min(940, wa.height - 2 * margin));
-    // Never exceed the usable work area and never spawn partially off-screen.
     const maxWidth = Math.max(480, wa.width);
     const maxHeight = Math.max(420, wa.height);
     this.win = new BrowserWindow({
@@ -62,13 +71,20 @@ export class OverlayWindow {
         backgroundThrottling: false,
       },
     });
-    // Keep the window glued to the visible work area if the display set changes.
+
     this.win.on('move', () => this.clampToWorkArea());
     screen.on('display-metrics-changed', () => this.clampToWorkArea());
-    // Media (microphone) capture must be granted for BOTH the packaged file:// renderer
-    // and the dev-server origins, otherwise getUserMedia() silently rejects and the mic dies.
-    const isOurRenderer = (url: string): boolean =>
-      url.startsWith('file://') || /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
+
+    // Hardened navigation & popup lock: renderer must never navigate off local app or spawn BrowserWindows.
+    this.win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    this.win.webContents.on('will-navigate', (event, targetUrl) => {
+      if (!isLocalOrFileRendererUrl(targetUrl)) {
+        event.preventDefault();
+        console.warn(`[ammu] Blocked unexpected renderer navigation: ${targetUrl}`);
+      }
+    });
+
+    const isOurRenderer = (url: string): boolean => isLocalOrFileRendererUrl(url);
     const urlOf = (wc: Electron.WebContents | null): string => {
       try {
         return wc?.getURL() ?? this.win.webContents.getURL();
@@ -82,10 +98,11 @@ export class OverlayWindow {
     session.defaultSession.setPermissionCheckHandler((wc, perm) =>
       perm === 'media' && ((wc ?? this.win.webContents) === this.win.webContents || isOurRenderer(urlOf(wc))),
     );
+
     const fallbackFile = path.resolve(__dirname, '..', 'renderer', 'index.html');
     let triedFileFallback = false;
     this.win.webContents.on('did-fail-load', (_ev, errorCode, errorDesc, validatedUrl, isMainFrame) => {
-      if (!isMainFrame || errorCode === -3) return; // -3 = benign abort
+      if (!isMainFrame || errorCode === -3) return;
       console.warn(`[ammu] Renderer failed to load (${errorCode} ${errorDesc}) for ${validatedUrl}`);
       if (!triedFileFallback && validatedUrl.startsWith('http')) {
         triedFileFallback = true;
@@ -99,7 +116,6 @@ export class OverlayWindow {
     this.win.once('ready-to-show', () => this.win.show());
     this.apply();
 
-    // Clear cached HTTP assets so Electron never serves a stale index.html after an update.
     const entry = resolveRendererEntry(process.env.VITE_DEV_SERVER_URL, __dirname);
     if (entry.kind === 'url') {
       void session.defaultSession

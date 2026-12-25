@@ -1,12 +1,22 @@
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
-import type { ToolCall, ToolSpec } from '../main/llm/types';
+import type { CapabilityPort, CapabilityResult, CoreToolCall, CoreToolSpec, WorkerScope } from '../core/ports';
+import type { DagScheduler } from '../core/orchestrator/scheduler';
+import type { DagStore } from '../core/orchestrator/dag-store';
+import type { ChatMessage, ToolCall, ToolSpec } from '../main/llm/types';
 import type { MemoryStore } from '../memory/store';
+import type { UiaBridge } from '../main/os/uia-bridge';
+import type { WinHostClient } from '../main/os/win-host-client';
+import type { WorkspaceIndexer } from '../main/search/indexer';
+import type { CivicFirewall, ElevationPromptFn } from '../main/security/firewall';
+import type { PolicyStore } from '../main/security/policy-store';
+import type { SelfAwarenessService } from '../main/self/awareness';
 import type { YouTubeController } from './youtube';
 import type { AppLauncher, InputDriver } from './system';
 import type { VisionService } from './vision';
 import type { DesktopController } from './desktop';
 import type { BrowserAssistant } from './browser';
+import type { HeadlessKnowledgeEngine } from '../core/www/knowledge-engine';
 
 export type Tier = 'safe' | 'confirm_required';
 export type SideEffect = 'none' | 'local' | 'external';
@@ -22,34 +32,27 @@ export const fail = (message: string): ToolOutput => ({ ok: false, message });
 export interface TurnState {
   id: string;
   signal: AbortSignal;
-  tainted: boolean; // set once untrusted data (screen/web/command output) entered this turn
+  tainted: boolean;
   toolCalls: number;
   visionCalls: number;
   seen: Set<string>;
-  /** The CURRENT user message for this turn; used by the side-effect intent guard. */
   userText: string;
-  /** How many open/launch actions already ran this turn (hard cap: 1). */
   openActions: number;
-  /** How many message-send actions already ran this turn (hard cap: 1). */
   sendActions?: number;
 }
 
-/** Intent kinds gated to the CURRENT user message (never history, memory, or assistant text). */
 export type IntentKind = 'youtube' | 'open' | 'send';
 
 const INTENT_PATTERNS: Record<IntentKind, RegExp[]> = {
-  // Explicit asks to open/play media: a media noun OR a play-verb, in Roman Hinglish or Devanagari.
   youtube: [
     /\b(youtube|yt|video|videos|song|songs|gaana|gana|music|movie|trailer|clip)\b/i,
     /\b(play|playing|laga|lagao|lagado|baja|bajao|chalao|chala|pause|resume|rok|roko)\b/i,
     /(यूट्यूब|वीडियो|गाना|गाने|गीत|मूवी|लगाओ|बजाओ|चलाओ|रोको|रोक)/,
   ],
-  // Explicit asks to open an app/site/window.
   open: [
     /\b(open|launch|start|run|show|visit|navigate|go to|khol|kholo|kholna|chalao|chala|dikhao|jao)\b/i,
     /(खोलो|खोलना|दिखाओ|शुरू|जाओ)/,
   ],
-  // Explicit asks to send/reply a message in the CURRENT turn (never bare read-only "msg/message").
   send: [
     /\b(send|reply|respond|bhej|bhejo|bhejna|likh\s*do|likh\s*de|likho|type|bol\s*do|daal\s*do|forward|share)\b/i,
     /(भेजो|भेजना|भेज\s*दो|रिप्लाई|लिख\s*दो|लिख\s*दे|लिखो)/,
@@ -68,7 +71,6 @@ function canonicalJson(val: unknown): string {
   return JSON.stringify(val);
 }
 
-/** True only when the CURRENT user message explicitly requests this kind of action. */
 export function currentTurnIntentMatches(userText: string, kind: IntentKind): boolean {
   const text = userText.trim();
   if (!text) return false;
@@ -77,7 +79,7 @@ export function currentTurnIntentMatches(userText: string, kind: IntentKind): bo
 
 export interface ConfirmGateLike {
   request(
-    r: { toolName: string; summary: string; reason: 'policy' | 'untrusted_context' },
+    r: { toolName: string; summary: string; reason: 'policy' | 'untrusted_context' | 'civic_firewall' },
     signal: AbortSignal,
   ): Promise<boolean>;
 }
@@ -90,7 +92,17 @@ export interface ToolDeps {
   vision: VisionService;
   desktop: DesktopController;
   browser: BrowserAssistant;
+  webKnowledge?: HeadlessKnowledgeEngine;
   confirm: ConfirmGateLike;
+  firewall: CivicFirewall;
+  policy: PolicyStore;
+  indexer: WorkspaceIndexer;
+  winHost: WinHostClient;
+  uia: UiaBridge;
+  awareness?: SelfAwarenessService;
+  dagStore?: DagStore;
+  dagScheduler?: DagScheduler;
+  askElevation?: ElevationPromptFn;
   audit(entry: Record<string, unknown>): void;
 }
 
@@ -105,11 +117,9 @@ export interface ToolSpecInput<S extends z.ZodTypeAny> {
   schema: S;
   sideEffect: SideEffect;
   tier: Tier | ((args: z.infer<S>) => Tier);
-  describe(args: z.infer<S>): string; // text shown in the confirmation card (trusted, code-generated)
+  describe(args: z.infer<S>): string;
   run(args: z.infer<S>, ctx: ToolContext): Promise<ToolOutput>;
-  /** When set, the tool only runs if the CURRENT user message explicitly asks for this intent. */
   intentKind?: IntentKind;
-  /** When true, at most ONE such action may run per turn (open/launch dedupe). */
   opensUi?: boolean;
 }
 
@@ -126,7 +136,6 @@ export interface RegisteredTool {
   run(args: unknown, ctx: ToolContext): Promise<ToolOutput>;
 }
 
-/** Erases the schema generic once, here, so callers stay fully typed. */
 export function defineTool<S extends z.ZodTypeAny>(d: ToolSpecInput<S>): RegisteredTool {
   return {
     name: d.name,
@@ -134,9 +143,11 @@ export function defineTool<S extends z.ZodTypeAny>(d: ToolSpecInput<S>): Registe
     sideEffect: d.sideEffect,
     intentKind: d.intentKind,
     opensUi: d.opensUi,
-    jsonSchema: ((zodToJsonSchema as unknown) as (schema: unknown, opts: Record<string, unknown>) => Record<string, unknown>)(d.schema, { target: 'openApi3', $refStrategy: 'none' }),
+    jsonSchema: ((zodToJsonSchema as unknown) as (schema: unknown, opts: Record<string, unknown>) => Record<string, unknown>)(
+      d.schema,
+      { target: 'openApi3', $refStrategy: 'none' },
+    ),
     parse: (raw) => {
-      // tryJson() returns null on malformed tool JSON; reject explicitly before any undefined -> {} fallback.
       if (raw === null) {
         return { ok: false, error: 'Malformed JSON arguments (received null).' };
       }
@@ -151,7 +162,7 @@ export function defineTool<S extends z.ZodTypeAny>(d: ToolSpecInput<S>): Registe
   };
 }
 
-const MAX_TOOL_CALLS = 6;
+const MAX_TOOL_CALLS = 8;
 
 export class ToolRegistry {
   private readonly byName = new Map<string, RegisteredTool>();
@@ -168,7 +179,16 @@ export class ToolRegistry {
     }));
   }
 
-  /** The ONLY path to tool execution. The gate is code; prompts cannot bypass it. */
+  specsFor(allowed: ReadonlySet<string>): ToolSpec[] {
+    return [...this.byName.values()]
+      .filter((t) => allowed.has(t.name))
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        parameters: t.jsonSchema,
+      }));
+  }
+
   async execute(call: ToolCall, turn: TurnState, deps: ToolDeps): Promise<ToolOutput> {
     const tool = this.byName.get(call.name);
     if (!tool) return fail(`Unknown tool ${call.name}.`);
@@ -185,21 +205,17 @@ export class ToolRegistry {
     if (turn.seen.has(fp)) return fail('Identical call already made this turn; do not repeat it.');
     turn.seen.add(fp);
 
-    // Current-turn intent guard: side-effecting open/play/send actions never replay from
-    // prior turns, assistant history, or memory — only from the live user message.
     if (tool.intentKind && !currentTurnIntentMatches(turn.userText, tool.intentKind)) {
       return fail(
         'Blocked: this action only runs when the user\'s CURRENT message explicitly asks to open/play/send it. Do not retry; just tell the user to ask again.',
       );
     }
-    // At most one open/launch action per turn, even with differing arguments.
     if (tool.opensUi) {
       if (turn.openActions >= 1) {
         return fail('Only one open/play action runs per turn. Continue the conversation instead.');
       }
       turn.openActions++;
     }
-    // At most one outbound message send per turn (prevents accidental double-sending).
     if (tool.intentKind === 'send') {
       const sent = turn.sendActions ?? 0;
       if (sent >= 1) {
@@ -237,4 +253,43 @@ export class ToolRegistry {
       return fail(`Tool failed: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+}
+
+/**
+ * Bridges src/main ToolRegistry + ToolDeps to src/core CapabilityPort with strict per-worker allowlists.
+ */
+export class RegistryCapabilityAdapter implements CapabilityPort {
+  constructor(
+    private readonly registry: ToolRegistry,
+    private readonly getDeps: () => ToolDeps,
+  ) {}
+
+  specsFor(allowedTools: ReadonlySet<string>): CoreToolSpec[] {
+    return this.registry.specsFor(allowedTools);
+  }
+
+  async execute(call: CoreToolCall, scope: WorkerScope, signal: AbortSignal): Promise<CapabilityResult> {
+    if (!scope.allowedTools.has(call.name)) {
+      return {
+        ok: false,
+        message: `Blocked: worker role "${scope.workerRole}" is not allowed to call tool "${call.name}".`,
+      };
+    }
+    const turn: TurnState = {
+      id: `${scope.dagId}:${scope.nodeId}`,
+      signal,
+      tainted: false,
+      toolCalls: 0,
+      visionCalls: 0,
+      seen: new Set(),
+      userText: scope.userText,
+      openActions: 0,
+      sendActions: 0,
+    };
+    return this.registry.execute(call, turn, this.getDeps());
+  }
+}
+
+export function asCoreChatMessageArray(msgs: ChatMessage[]): ChatMessage[] {
+  return msgs;
 }

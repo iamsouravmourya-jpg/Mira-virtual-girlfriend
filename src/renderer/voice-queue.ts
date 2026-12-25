@@ -1,9 +1,10 @@
 import type { AudioChunk, Mood } from '../shared/ipc';
-import { cleanSpeechText, moodPitch, moodRate } from '../voice/tts';
+import { cleanSpeechText, moodPitch, moodRate } from '../voice/clean';
 import type { Utterance } from '../voice/sentence';
 
 export interface VoiceQueueOptions {
   endpoint: string;
+  getHeaders?: () => Record<string, string>;
   onChunk: (chunk: AudioChunk) => void;
   onSpeakingStart: () => void;
   onError?: (msg: string) => void;
@@ -17,6 +18,7 @@ export interface VoiceQueueOptions {
  */
 export class VoiceQueue {
   private utteranceId = '';
+  private epoch = 0;
   private gen = 0;
   private seq = 0;
   private activeMood: Mood = 'calm';
@@ -27,9 +29,10 @@ export class VoiceQueue {
 
   constructor(private readonly opts: VoiceQueueOptions) {}
 
-  begin(utteranceId: string, initialMood: Mood = 'calm'): void {
+  begin(utteranceId: string, initialMood: Mood = 'calm', epoch = 0): void {
     this.cancel();
     this.utteranceId = utteranceId;
+    this.epoch = epoch;
     this.activeMood = initialMood;
     this.seq = 0;
     this.started = false;
@@ -48,23 +51,23 @@ export class VoiceQueue {
 
     const gen = this.gen;
     const utteranceId = this.utteranceId;
+    const epoch = this.epoch;
     const seq = this.seq++;
     const signal = this.ctrl.signal;
 
-    // Pre-fetch immediately in background so next sentence is ready before previous finishes.
     const synthPromise = this.fetchAudio(cleaned, mood, signal);
 
     this.tail = this.tail.then(async () => {
       if (gen !== this.gen || signal.aborted) return;
-      const data = await synthPromise;
-      if (gen !== this.gen || signal.aborted || !data || data.byteLength === 0) return;
+      const res = await synthPromise;
+      if (gen !== this.gen || signal.aborted || !res || res.bytes.byteLength === 0) return;
 
       if (!this.started) {
         this.started = true;
         this.opts.onSpeakingStart();
       }
       this.opts.onMoodChange?.(mood);
-      this.opts.onChunk({ utteranceId, seq, mood, data, last: false });
+      this.opts.onChunk({ utteranceId, epoch, seq, mood, mime: res.mime, data: res.bytes, last: false });
     });
   }
 
@@ -72,6 +75,7 @@ export class VoiceQueue {
     if (this.closed) return false;
     const gen = this.gen;
     const utteranceId = this.utteranceId;
+    const epoch = this.epoch;
     const mood = this.activeMood;
     this.closed = true;
 
@@ -80,6 +84,7 @@ export class VoiceQueue {
 
     this.opts.onChunk({
       utteranceId,
+      epoch,
       seq: this.seq,
       mood,
       data: new Uint8Array(0),
@@ -96,11 +101,18 @@ export class VoiceQueue {
     this.ctrl = null;
   }
 
-  private async fetchAudio(text: string, mood: Mood, signal: AbortSignal): Promise<Uint8Array | null> {
+  private async fetchAudio(
+    text: string,
+    mood: Mood,
+    signal: AbortSignal,
+  ): Promise<{ bytes: Uint8Array; mime: string } | null> {
     try {
       const res = await fetch(this.opts.endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(this.opts.getHeaders?.() ?? {}),
+        },
         body: JSON.stringify({
           text,
           rate: moodRate(mood),
@@ -113,7 +125,8 @@ export class VoiceQueue {
         if (!signal.aborted) this.opts.onError?.(`TTS unavailable (${res.status}): ${errTxt.slice(0, 120)}`);
         return null;
       }
-      return new Uint8Array(await res.arrayBuffer());
+      const mime = res.headers.get('content-type') || 'audio/mpeg';
+      return { bytes: new Uint8Array(await res.arrayBuffer()), mime };
     } catch (err) {
       if (!signal.aborted) {
         this.opts.onError?.(`TTS error: ${err instanceof Error ? err.message : String(err)}`);

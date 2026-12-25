@@ -15,6 +15,7 @@ export class MicRecorder {
   private meter = 0;
   private handsFree = false;
   private paused = false;
+  private epoch = 0;
   private manualActive = false;
   private vadTimer = 0;
   private vadRecording = false;
@@ -27,7 +28,6 @@ export class MicRecorder {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Microphone API unavailable in this window (secure context missing).');
     }
-    // Release any prior stream/context cleanly so repeated init calls never exhaust AudioContexts.
     if (this.stream) {
       for (const tr of this.stream.getTracks()) tr.stop();
       this.stream = null;
@@ -54,7 +54,6 @@ export class MicRecorder {
     return this.lastError;
   }
 
-  /** Creates a recorder with the first supported MIME type; returns an error string when impossible. */
   private createRecorder(): { rec: MediaRecorder | null; error: string | null } {
     if (!this.stream) return { rec: null, error: 'Microphone stream is not open (init failed).' };
     for (const mime of MIME_CANDIDATES) {
@@ -90,7 +89,11 @@ export class MicRecorder {
     this.vadTimer = window.setInterval(() => this.tickVad(), 60);
   }
 
-  setPaused(paused: boolean): void {
+  setPaused(paused: boolean, expectedEpoch?: number): void {
+    if (typeof expectedEpoch === 'number') {
+      if (expectedEpoch < this.epoch) return;
+      this.epoch = expectedEpoch;
+    }
     this.paused = paused;
     if (paused && this.vadRecording && this.rec && this.rec.state !== 'inactive') {
       this.vadRecording = false;
@@ -101,6 +104,23 @@ export class MicRecorder {
         /* recorder already stopped */
       }
     }
+  }
+
+  /** Captures the current 1024-sample window downsampled to 16 kHz mono float32 -> Int16 PCM for local wake-check. */
+  captureWakeCheckPcm16(): Uint8Array | null {
+    if (!this.analyser || !this.ctx || this.paused) return null;
+    this.analyser.getFloatTimeDomainData(this.td);
+    const inRate = this.ctx.sampleRate || 48000;
+    const ratio = Math.max(1, inRate / 16000);
+    const outLen = Math.floor(this.td.length / ratio);
+    const buf = new ArrayBuffer(outLen * 2);
+    const view = new DataView(buf);
+    for (let i = 0; i < outLen; i++) {
+      const sample = this.td[Math.min(this.td.length - 1, Math.floor(i * ratio))] ?? 0;
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+    }
+    return new Uint8Array(buf);
   }
 
   private tickVad(): void {
@@ -170,7 +190,7 @@ export class MicRecorder {
     rec.onstop = async (): Promise<void> => {
       try {
         const data = new Uint8Array(await new Blob(captured, { type: mime }).arrayBuffer());
-        if (data.byteLength === 0) return; // nothing captured: never send STT an empty payload
+        if (data.byteLength === 0) return;
         const result: MicResult & { auto: true } = {
           turnId: crypto.randomUUID(),
           mime,
@@ -191,7 +211,6 @@ export class MicRecorder {
     }
   }
 
-  /** Click-to-toggle start. Returns a human-readable error string, or null on success. */
   start(): string | null {
     if (!this.stream || !this.analyser) {
       return this.lastError ?? 'Microphone is not ready (permission denied or no input device).';
@@ -237,7 +256,6 @@ export class MicRecorder {
     return null;
   }
 
-  /** Stops the click-to-toggle recording; resolves null when nothing usable was captured. */
   stop(turnId: string): Promise<MicResult | null> {
     this.manualActive = false;
     clearInterval(this.meter);

@@ -3,9 +3,9 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
-    <meta property="og:title" content="Ammu — Personal AI Assistant" />
-    <meta property="og:description" content="Ammu personal AI desktop assistant for Sourav Sir with screen vision, browser and WhatsApp automation, animated avatar stage, real-time lip-sync, and free Hindi/Hinglish voice." />
+    <meta name="description" content="Ammu autonomous Windows 11 AI desktop intelligence for Sourav Sir with UI Automation, sub-50ms workspace search, Civic-Sense firewall, subagent DAG engine, and real-time voice." />
+    <meta property="og:title" content="Ammu — Windows 11 OS Intelligence" />
+    <meta property="og:description" content="Ammu autonomous Windows 11 AI desktop intelligence for Sourav Sir with UI Automation, sub-50ms workspace search, Civic-Sense firewall, subagent DAG engine, and real-time voice." />
     <title>Ammu</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -20,6 +20,7 @@
         --accent-2: #818cf8;
         --green: #34d399;
         --red: #f87171;
+        --amber: #fbbf24;
         --glass: rgba(8, 13, 24, 0.72);
         --glass-strong: rgba(11, 17, 30, 0.88);
         --border: rgba(148, 163, 184, 0.16);
@@ -27,9 +28,7 @@
         --radius: 16px;
       }
 
-      * {
-        box-sizing: border-box;
-      }
+      * { box-sizing: border-box; }
 
       html,
       body {
@@ -58,23 +57,13 @@
         outline-offset: 2px;
       }
 
-      [hidden] {
-        display: none !important;
-      }
+      [hidden] { display: none !important; }
 
-      ::-webkit-scrollbar {
-        width: 6px;
-        height: 6px;
-      }
-      ::-webkit-scrollbar-track {
-        background: transparent;
-      }
-      ::-webkit-scrollbar-thumb {
-        background: rgba(255, 255, 255, 0.16);
-        border-radius: 99px;
-      }
+      ::-webkit-scrollbar { width: 6px; height: 6px; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 99px; }
 
-      /* ---- Stage layer (scenic background or floating VRM avatar) ---- */
+      /* ---- Stage layer ---- */
       .stage-wrap {
         position: fixed;
         inset: 0;
@@ -82,12 +71,10 @@
         background:
           radial-gradient(120% 90% at 50% 8%, rgba(28, 34, 56, 0.72) 0%, rgba(7, 10, 18, 0.96) 62%, #05070d 100%),
           #05080f;
-        pointer-events: none; /* empty space never blocks the desktop while click-through is on */
+        pointer-events: none;
       }
       body[data-bg="desk"] .stage-wrap,
-      body[data-bg="desk"] .scenic-stage {
-        background: transparent; /* explicit transparent desktop overlay mode */
-      }
+      body[data-bg="desk"] .scenic-stage { background: transparent; }
 
       #stage {
         position: absolute;
@@ -104,7 +91,7 @@
         overflow: hidden;
         background: #05080f;
         cursor: pointer;
-        pointer-events: auto; /* ground clicks walk Ammu */
+        pointer-events: auto;
       }
 
       .scenic-bg {
@@ -118,10 +105,7 @@
         pointer-events: none;
       }
 
-      .scenic-bg-fade {
-        opacity: 0;
-        transition: opacity 600ms ease;
-      }
+      .scenic-bg-fade { opacity: 0; transition: opacity 600ms ease; }
 
       .scenic-vignette {
         position: absolute;
@@ -153,9 +137,7 @@
         pointer-events: none;
         z-index: 3;
       }
-      .ground-ripple.active {
-        animation: rippleOut 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-      }
+      .ground-ripple.active { animation: rippleOut 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
       @keyframes rippleOut {
         0% { opacity: 0.9; transform: translateX(-50%) scale(0.35); }
         100% { opacity: 0; transform: translateX(-50%) scale(1.65); }
@@ -188,13 +170,7 @@
         z-index: 5;
       }
 
-      .mira-sprite-box {
-        position: relative;
-        width: 100%;
-        height: 100%;
-        transform-origin: center 94%;
-        will-change: transform;
-      }
+      .mira-sprite-box { position: relative; width: 100%; height: 100%; transform-origin: center 94%; will-change: transform; }
 
       .mira-sprite {
         position: absolute;
@@ -220,7 +196,7 @@
         box-shadow: 0 18px 46px rgba(0, 0, 0, 0.42);
       }
 
-      /* ---- Anchored top status bar (spans the top safe area; brand is the only drag handle) ---- */
+      /* ---- Top status bar ---- */
       .topbar {
         position: fixed;
         top: 12px;
@@ -233,16 +209,9 @@
         padding: 8px 14px;
         z-index: 20;
       }
-      .topbar * {
-        -webkit-app-region: no-drag; /* every control must receive real OS clicks */
-      }
-      .topbar .brand {
-        -webkit-app-region: drag; /* dedicated window-move handle, away from any button */
-        cursor: grab;
-      }
-      .topbar .brand:active {
-        cursor: grabbing;
-      }
+      .topbar * { -webkit-app-region: no-drag; }
+      .topbar .brand { -webkit-app-region: drag; cursor: grab; }
+      .topbar .brand:active { cursor: grabbing; }
 
       .brand {
         display: flex;
@@ -289,12 +258,7 @@
         font-weight: 500;
         white-space: nowrap;
       }
-      .pill .dot {
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
-        background: var(--green);
-      }
+      .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
       body[data-state="listening"] #state-pill .dot { background: var(--red); }
       body[data-state="thinking"] #state-pill .dot,
       body[data-state="transcribing"] #state-pill .dot,
@@ -336,11 +300,7 @@
         color: #86efac;
       }
 
-      #viz {
-        width: 70px;
-        height: 20px;
-        opacity: 0.9;
-      }
+      #viz { width: 70px; height: 20px; opacity: 0.9; }
 
       .scene-nav {
         display: flex;
@@ -366,7 +326,7 @@
       .scene-btn:hover { color: var(--text); }
       .scene-btn.active { background: rgba(255, 255, 255, 0.14); color: #fff; }
 
-      /* ---- Subtitle bubble: centered directly above the bottom chat dock ---- */
+      /* ---- Subtitle bubble ---- */
       #bubble {
         position: fixed;
         left: 50%;
@@ -386,13 +346,9 @@
         pointer-events: none;
         transition: opacity 260ms ease, transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
       }
-      #bubble.show {
-        opacity: 1;
-        transform: translate(-50%, 0);
-        pointer-events: auto; /* scrollable only while visible */
-      }
+      #bubble.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 
-      /* ---- Bottom chat dock: fixed centered anchor ---- */
+      /* ---- Bottom chat dock ---- */
       .dock {
         position: fixed;
         left: 50%;
@@ -403,15 +359,8 @@
         padding: 10px;
       }
 
-      #bar {
-        display: block;
-      }
-
-      .dock-row {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-      }
+      #bar { display: block; }
+      .dock-row { display: flex; align-items: center; gap: 8px; }
 
       #mic-btn {
         width: 42px;
@@ -502,7 +451,7 @@
         padding: 1px 5px;
       }
 
-      /* ---- Stage actions (grouped inside the side sheet; no stray edge floaters) ---- */
+      /* ---- Stage actions ---- */
       .stage-actions-row {
         display: flex;
         align-items: center;
@@ -525,15 +474,16 @@
       .stage-btn:hover { background: rgba(255, 255, 255, 0.14); color: var(--text); }
       .stage-btn:active { transform: scale(0.95); }
 
-      /* ---- Side sheet: chat history + system, docked to the right edge ---- */
+      /* ---- Side sheet: Chat, Tasks (DAG), System ---- */
       .sheet {
         position: fixed;
         top: 64px;
         right: 16px;
         bottom: 88px;
-        width: min(360px, calc(100vw - 32px));
+        width: min(380px, calc(100vw - 32px));
         z-index: 19;
         display: grid;
+        grid-template-columns: minmax(0, 1fr);
         grid-template-rows: auto minmax(0, 1fr);
         overflow: hidden;
       }
@@ -542,6 +492,7 @@
         align-items: center;
         justify-content: space-between;
         gap: 8px;
+        min-width: 0;
         padding: 10px 12px;
         border-bottom: 1px solid var(--border);
       }
@@ -573,15 +524,19 @@
       .tab-pane {
         display: flex;
         flex-direction: column;
+        min-width: 0;
         min-height: 0;
         height: 100%;
-        padding: 10px 6px 10px 10px;
+        overflow: hidden;
+        padding: 10px 10px 10px 12px;
       }
 
       #chat-log {
         flex: 1;
+        min-width: 0;
         overflow-y: auto;
-        padding: 6px;
+        overflow-x: hidden;
+        padding: 6px 4px;
         display: flex;
         flex-direction: column;
         gap: 10px;
@@ -625,12 +580,11 @@
 
       .starters {
         display: flex;
+        flex-wrap: wrap;
         gap: 6px;
-        padding: 6px 2px 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
+        min-width: 0;
+        padding: 8px 2px 2px;
       }
-      .starters::-webkit-scrollbar { display: none; }
       .starter-btn {
         border: 1px solid var(--border-strong);
         background: rgba(255, 255, 255, 0.04);
@@ -646,10 +600,61 @@
       .starter-btn:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
       .starter-btn:active { transform: scale(0.95); }
 
-      .sys-pane {
-        gap: 14px;
+      /* ---- Tasks / DAG pane ---- */
+      .tasks-pane {
         overflow-y: auto;
+        gap: 10px;
+        padding-right: 10px;
       }
+      .dag-card {
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: rgba(15, 23, 42, 0.48);
+        padding: 10px 12px;
+      }
+      .dag-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      .dag-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+      .dag-status {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 10.5px;
+        color: var(--accent);
+      }
+      .dag-nodes {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 11.5px;
+        color: var(--text-soft);
+      }
+      .dag-node {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 3px 6px;
+        border-radius: 6px;
+        background: rgba(255, 255, 255, 0.03);
+      }
+      .dag-node .n-state { font-family: "JetBrains Mono", monospace; font-size: 10.5px; color: var(--muted); }
+      .dag-cancel {
+        margin-top: 8px;
+        border: 1px solid rgba(248, 113, 113, 0.35);
+        background: rgba(239, 68, 68, 0.14);
+        color: #fecaca;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 7px;
+        cursor: pointer;
+      }
+
+      /* ---- System & Self-Awareness pane ---- */
+      .sys-pane { gap: 14px; overflow-y: auto; padding-right: 10px; }
       .sys-group-title {
         font-size: 11.5px;
         font-weight: 600;
@@ -691,6 +696,18 @@
         border-top: 1px solid var(--border);
       }
       .sys-meta strong { color: var(--text-soft); font-weight: 500; }
+      #self-awareness-box {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        line-height: 1.5;
+        color: var(--text-soft);
+        background: rgba(15, 23, 42, 0.52);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 8px 10px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
       .log-section {
         display: flex;
         flex-direction: column;
@@ -711,53 +728,73 @@
       .log-line.ok { color: #86efac; }
       .log-line.err { color: #fca5a5; }
 
-      /* ---- Confirm modal ---- */
+      /* ---- Confirm & Civic-Sense Elevation modal ---- */
       #confirm {
         position: fixed;
         left: 50%;
         top: 42%;
         transform: translate(-50%, -50%);
-        width: min(430px, calc(100vw - 40px));
+        width: min(470px, calc(100vw - 40px));
         z-index: 40;
         padding: 20px;
       }
+      #confirm-title {
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--amber);
+        margin-bottom: 6px;
+      }
       #confirm-text {
         white-space: pre-line;
-        margin-bottom: 16px;
+        margin-bottom: 10px;
         font-size: 13.5px;
         color: var(--text);
       }
-      #allow,
-      #deny {
+      #confirm-meta {
+        font-family: "JetBrains Mono", monospace;
+        font-size: 11px;
+        color: var(--text-soft);
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 8px 10px;
+        margin-bottom: 14px;
+        word-break: break-all;
+      }
+      .confirm-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .cbtn {
         border: 0;
         border-radius: 10px;
-        padding: 9px 16px;
-        font-size: 13px;
+        padding: 8px 14px;
+        font-size: 12.5px;
         font-weight: 600;
         color: #fff;
         cursor: pointer;
-        margin-right: 8px;
       }
-      #allow { background: #16a34a; }
-      #deny { background: #dc2626; }
-      #allow:hover { filter: brightness(1.12); }
-      #deny:hover { filter: brightness(1.12); }
+      #allow, #elev-once { background: #16a34a; }
+      #elev-session { background: #0284c7; }
+      #elev-root { background: #6366f1; }
+      #deny, #elev-deny { background: #dc2626; }
+      .cbtn:hover { filter: brightness(1.12); }
 
-      /* Visible pressed feedback for every wired control group */
       .ghost-btn:active,
       .scene-btn:active,
       .tab-btn:active,
       .quiet-btn:active,
       #stop-btn:active,
-      #allow:active,
-      #deny:active {
+      .cbtn:active {
         transform: scale(0.96);
         filter: brightness(1.15);
       }
 
       @media (max-width: 760px) {
-        .scene-nav, .clock, #viz { display: none; }
-        .sheet { top: 120px; }
+        .scene-nav, .clock, #viz, #ct-ind, #min-btn, #max-btn { display: none; }
+        .topbar { gap: 8px; padding: 7px 10px; }
+        .sheet { top: 66px; bottom: 112px; }
       }
     </style>
   </head>
@@ -787,7 +824,7 @@
         <span id="ct-ind" class="pill" title="Ctrl+Alt+M toggles click-through">Click-Through: OFF (Ctrl+Alt+M)</span>
         <span id="clock" class="clock"></span>
         <button id="wake-btn" class="ghost-btn active" type="button">Wake On</button>
-        <button id="panel-btn" class="ghost-btn" type="button" title="Chat history & system">Panel</button>
+        <button id="panel-btn" class="ghost-btn" type="button" title="Chat, background tasks & system telemetry">Panel</button>
         <button id="min-btn" class="ghost-btn" type="button" title="Minimize">−</button>
         <button id="max-btn" class="ghost-btn" type="button" title="Maximize">⛶</button>
       </div>
@@ -799,6 +836,7 @@
       <div class="sheet-head">
         <div class="side-tabs" role="tablist">
           <button id="tab-chat" class="tab-btn active" type="button" role="tab" aria-selected="true">Chat</button>
+          <button id="tab-tasks" class="tab-btn" type="button" role="tab" aria-selected="false">Tasks</button>
           <button id="tab-sys" class="tab-btn" type="button" role="tab" aria-selected="false">System</button>
         </div>
         <button id="clear-chat" class="quiet-btn" type="button">Clear</button>
@@ -808,11 +846,17 @@
         <div id="chat-log"></div>
         <div class="starters" aria-label="Quick commands">
           <button class="starter-btn" type="button" data-cmd="Hello Ammu">Hello Ammu</button>
+          <button class="starter-btn" type="button" data-cmd="Apna self diagnose aur status batao">Self Diagnose</button>
+          <button class="starter-btn" type="button" data-cmd="Workspace mein BrainDb search karo">Search Code</button>
           <button class="starter-btn" type="button" data-cmd="Meri screen dekho aur batao kya open hai">Screen Check</button>
-          <button class="starter-btn" type="button" data-cmd="Chrome mein WhatsApp check karo koi message aaya hai kya">WhatsApp Check</button>
           <button class="starter-btn" type="button" data-cmd="Open windows list karo">Open Windows</button>
           <button class="starter-btn" type="button" data-cmd="Room scene lagao">Room Scene</button>
         </div>
+      </div>
+
+      <div id="pane-tasks" class="tab-pane tasks-pane" hidden>
+        <div class="sys-group-title">Background Subagent DAGs</div>
+        <div id="dag-list" class="sys-meta">No background workflows queued yet.</div>
       </div>
 
       <div id="pane-sys" class="tab-pane sys-pane" hidden>
@@ -840,11 +884,15 @@
           <div class="metric-head"><span>Uptime</span><strong id="uptime-val">-- min</strong></div>
         </div>
 
+        <div>
+          <div class="sys-group-title">Self-Awareness &amp; Sandbox Telemetry</div>
+          <div id="self-awareness-box">Initializing telemetry...</div>
+        </div>
+
         <div class="sys-meta">
           Assistant: <strong>Ammu</strong> (for Sourav Sir)<br />
-          Voice: <strong>hi-IN-SwaraNeural</strong> · edge-tts<br />
-          Desktop: Screen vision, Chrome tabs, WhatsApp read/reply, and website navigation.<br />
-          Avatar: click the floor to walk Ammu, or drop any <strong>.vrm</strong> file.
+          Voice: <strong>hi-IN-SwaraNeural</strong> · edge-tts + local fallback<br />
+          Desktop: Win11 UIA, sub-50ms FTS5 search, Civic-Sense firewall, DAG engine.
         </div>
 
         <div class="log-section">
@@ -864,7 +912,7 @@
             <line x1="8" y1="21" x2="16" y2="21" />
           </svg>
         </button>
-        <input id="chat-input" type="text" placeholder="Ask Ammu, Sir... (e.g. screen dekho, WhatsApp msg padho, website kholo)" autocomplete="off" />
+        <input id="chat-input" type="text" placeholder="Ask Ammu, Sir... (e.g. search code, self diagnose, open windows)" autocomplete="off" />
         <button id="stop-btn" type="button" disabled>Stop</button>
         <button id="send-btn" type="submit">Send</button>
       </div>
@@ -872,9 +920,19 @@
     </form>
 
     <div id="confirm" class="glass modal" hidden data-interactive>
+      <div id="confirm-title">Confirmation Required</div>
       <div id="confirm-text"></div>
-      <button id="allow" type="button">Allow</button>
-      <button id="deny" type="button">Deny</button>
+      <div id="confirm-meta" hidden></div>
+      <div id="confirm-basic-actions" class="confirm-row">
+        <button id="allow" class="cbtn" type="button">Allow</button>
+        <button id="deny" class="cbtn" type="button">Deny</button>
+      </div>
+      <div id="confirm-elevation-actions" class="confirm-row" hidden>
+        <button id="elev-once" class="cbtn" type="button">Allow Once</button>
+        <button id="elev-session" class="cbtn" type="button">This Session</button>
+        <button id="elev-root" class="cbtn" type="button">Add Permanent Root</button>
+        <button id="elev-deny" class="cbtn" type="button">Deny</button>
+      </div>
     </div>
 
     <script type="module" src="./main.ts"></script>

@@ -2,6 +2,7 @@ import { clipboard, shell } from 'electron';
 import { existsSync, readFileSync } from 'node:fs';
 import { z } from 'zod';
 import { keyboard, Key, mouse, Button, Point } from '@nut-tree-fork/nut-js';
+import type { WinHostClient } from '../main/os/win-host-client';
 
 const Entry = z.object({
   id: z.string(),
@@ -61,14 +62,13 @@ export class AppLauncher {
       await shell.openExternal(e.target);
       return e.id;
     }
-    const err = await shell.openPath(expand(e.target)); // ShellExecute: resolves App Paths / PATH
+    const err = await shell.openPath(expand(e.target));
     if (err) throw new Error(err);
-    await new Promise((r) => setTimeout(r, 800)); // let the launched window appear and gain focus
+    await new Promise((r) => setTimeout(r, 800));
     return e.id;
   }
 }
 
-// Explicit Key lookup avoids unsafe keyof typeof Key dynamic indexing under strict: true.
 const KEY_MAP: Readonly<Record<string, Key>> = {
   ctrl: Key.LeftControl,
   control: Key.LeftControl,
@@ -121,13 +121,25 @@ const MEDIA: Readonly<Record<MediaAction, Key>> = {
 };
 
 export class InputDriver {
-  constructor() {
+  constructor(private readonly winHost?: WinHostClient) {
     keyboard.config.autoDelayMs = 8;
     mouse.config.autoDelayMs = 15;
   }
 
+  /**
+   * Prefers native Win32 SendInput KEYEVENTF_UNICODE via WinHost (zero clipboard mutation),
+   * falling back to nut-js / clipboard restore when WinHost is unavailable.
+   */
   async typeText(text: string): Promise<void> {
-    // nut-js keyboard.type() drops Devanagari/emojis; paste via clipboard when non-ASCII or multi-line.
+    if (this.winHost?.isConnected) {
+      try {
+        const res = await this.winHost.call('input.unicode', { text, pressEnter: false }, 4000);
+        if (res.ok) return;
+      } catch {
+        /* fall back below */
+      }
+    }
+
     if (/[^\x20-\x7E]/.test(text)) {
       const prev = clipboard.readText();
       clipboard.writeText(text);
@@ -143,6 +155,14 @@ export class InputDriver {
   }
 
   async typeAndSend(text: string): Promise<void> {
+    if (this.winHost?.isConnected) {
+      try {
+        const res = await this.winHost.call('input.unicode', { text, pressEnter: true }, 4000);
+        if (res.ok) return;
+      } catch {
+        /* fall back below */
+      }
+    }
     await this.typeText(text);
     await new Promise((r) => setTimeout(r, 120));
     await keyboard.pressKey(Key.Enter);

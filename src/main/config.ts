@@ -80,6 +80,12 @@ const Env = z.object({
   ),
   TTS_RATE_PCT: optNum(-4),
   TTS_PITCH_HZ: optNum(3),
+  // Optional headless WWW search engine adapters (DuckDuckGo zero-key fallback always active)
+  TAVILY_API_KEY: optStr,
+  BRAVE_SEARCH_API_KEY: optStr,
+  GOOGLE_CSE_API_KEY: optStr,
+  GOOGLE_CSE_CX: optStr,
+  SEARXNG_URL: optUrl,
   BROWSER_CHANNEL: optEnum(['msedge', 'chrome'] as const, 'msedge'),
   MEMORY_TOP_K: z.preprocess(
     stripEnv,

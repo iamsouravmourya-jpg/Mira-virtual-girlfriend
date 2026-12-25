@@ -11,13 +11,14 @@ import type { ToolRegistry, ToolDeps, TurnState, ToolOutput } from '../tools/reg
 import type { MemoryStore } from '../memory/store';
 import { buildMemoryContext } from '../memory/retrieve';
 import type { MemoryExtractor } from '../memory/extractor';
-import type { AssistantState, MicWire } from '../shared/ipc';
+import type { MicWire } from '../shared/ipc';
+import type { AudioFsm } from './voice/audio-fsm';
+import type { SelfAwarenessService } from './self/awareness';
 
-const MAX_ROUNDS = 4;
+const MAX_ROUNDS = 5;
 const MAX_HISTORY = 12;
 const MAX_PTT_MS = 30_000;
 
-/** Mic audio crosses the preload bridge as base64 (dataB64) or as raw bytes; normalize both. */
 function micBytes(m: MicWire): Uint8Array {
   if (m.data instanceof Uint8Array && m.data.byteLength > 0) return new Uint8Array(m.data);
   if (typeof m.data === 'string' && m.data.length > 0) return new Uint8Array(Buffer.from(m.data, 'base64'));
@@ -28,11 +29,13 @@ function micBytes(m: MicWire): Uint8Array {
 export interface OrchestratorDeps {
   win: OverlayWindow;
   gate: ConfirmGate;
+  audioFsm: AudioFsm;
+  awareness: SelfAwarenessService;
   llm: LlmProvider;
   stt: SttProvider;
   tts: TtsProvider;
   registry: ToolRegistry;
-  toolDeps: Omit<ToolDeps, 'confirm'>;
+  toolDeps: Omit<ToolDeps, 'confirm' | 'askElevation'>;
   memory: MemoryStore;
   extractor: MemoryExtractor;
   topK: number;
@@ -47,8 +50,7 @@ function renderToolResult(o: ToolOutput): string {
 }
 
 export class Orchestrator {
-  private phase: AssistantState = 'idle';
-  private active: { id: string; ctrl: AbortController } | null = null;
+  private active: { id: string; epoch: number; ctrl: AbortController } | null = null;
   private pttTurnId: string | null = null;
   private pttTimer: NodeJS.Timeout | null = null;
   private history: ChatMessage[] = [];
@@ -69,12 +71,12 @@ export class Orchestrator {
   }
 
   onPttDown(): void {
-    if (this.phase !== 'idle') this.cancel('barge_in'); // talking over her = barge-in
+    if (this.d.audioFsm.phase !== 'IDLE') this.cancel('barge_in');
     const id = randomUUID();
     this.pttTurnId = id;
-    this.setPhase('listening');
+    this.d.audioFsm.beginListening();
     this.d.win.send('mic:start', { turnId: id });
-    this.pttTimer = setTimeout(() => this.onPttUp(), MAX_PTT_MS); // stuck-key guard
+    this.pttTimer = setTimeout(() => this.onPttUp(), MAX_PTT_MS);
   }
 
   onPttUp(): void {
@@ -82,27 +84,27 @@ export class Orchestrator {
       clearTimeout(this.pttTimer);
       this.pttTimer = null;
     }
-    if (this.phase !== 'listening' || !this.pttTurnId) return;
+    if (this.d.audioFsm.phase !== 'LISTENING' || !this.pttTurnId) return;
     this.d.win.send('mic:stop', { turnId: this.pttTurnId });
-    this.setPhase('transcribing');
+    this.d.audioFsm.beginTranscribing();
   }
 
   onMicAudio(m: MicWire): void {
     const auto = m.auto === true;
-    if (!auto && m.turnId !== this.pttTurnId) return; // stale (cancelled) recording
+    if (!auto && m.turnId !== this.pttTurnId) return;
     if (!auto) this.pttTurnId = null;
-    if (auto && this.phase !== 'idle') return; // ignore VAD if already busy
+    if (auto && this.d.audioFsm.phase !== 'IDLE') return;
     const data = micBytes(m);
     if (data.byteLength === 0) {
       if (!auto) {
         this.d.win.send('notice', { level: 'error', message: 'Mic: recording was empty — check the input device.' });
-        this.setPhase('idle');
+        this.d.audioFsm.finishToIdle();
       }
       return;
     }
     if (m.durationMs < 400 || m.peakRms < (auto ? 0.022 : 0.012)) {
-      if (!auto) this.setPhase('idle');
-      return; // taps & silence never hit STT
+      if (!auto) this.d.audioFsm.finishToIdle();
+      return;
     }
     void this.runTurn(
       m.turnId,
@@ -131,41 +133,43 @@ export class Orchestrator {
     const text = rawText.trim();
     if (!text) return;
     const now = Date.now();
-    if (text === this.lastSubmitted.text && now - this.lastSubmitted.at < 700) return; // guard rapid double-submit
+    if (text === this.lastSubmitted.text && now - this.lastSubmitted.at < 700) return;
     this.lastSubmitted = { text, at: now };
-    if (this.phase !== 'idle') this.cancel('barge_in');
+    if (this.d.audioFsm.phase !== 'IDLE') this.cancel('barge_in');
     const id = randomUUID();
     void this.runTurn(id, async () => text);
   }
 
   toggleMic(): void {
-    if (this.phase === 'listening') {
+    if (this.d.audioFsm.phase === 'LISTENING') {
       this.onPttUp();
     } else {
       this.onPttDown();
     }
   }
 
-  onPlaybackEnded(id: string): void {
-    this.waiters.get(id)?.();
+  onPlaybackEnded(id: string, epoch: number): void {
+    const accepted = this.d.audioFsm.onPlaybackEnded(id, epoch);
+    if (accepted) {
+      this.waiters.get(id)?.();
+    }
   }
 
+  /** Cancels ONLY the active foreground turn + voice playback; background DAG workflows keep running! */
   cancel(reason: 'barge_in' | 'cancel'): void {
-    if (this.phase === 'idle') return;
     if (this.pttTimer) {
       clearTimeout(this.pttTimer);
       this.pttTimer = null;
     }
-    if (this.phase === 'listening' && this.pttTurnId) {
+    if (this.d.audioFsm.phase === 'LISTENING' && this.pttTurnId) {
       this.d.win.send('mic:stop', { turnId: this.pttTurnId });
     }
     this.pttTurnId = null;
     this.active?.ctrl.abort();
     this.active = null;
     this.d.gate.denyAll();
-    this.d.win.send('audio:stop', { reason });
+    this.d.audioFsm.bargeIn(reason);
     this.d.win.send('avatar:mood', { mood: 'calm' });
-    this.setPhase('idle');
   }
 
   private async runTurn(
@@ -175,22 +179,27 @@ export class Orchestrator {
   ): Promise<void> {
     const ctrl = new AbortController();
     const signal = ctrl.signal;
-    const turn = { id: turnId, ctrl };
+    const epoch = this.d.audioFsm.beginTranscribing();
+    const turn = { id: turnId, epoch, ctrl };
     this.active = turn;
+
     const speech = new SpeechPipeline({
       utteranceId: turnId,
+      epoch,
       tts: this.d.tts,
       signal,
       log: this.d.log,
       send: (c) => this.d.win.send('audio:chunk', c),
       onStart: () => {
-        if (this.phase === 'thinking') this.setPhase('speaking');
+        if (!signal.aborted && this.active === turn) {
+          this.d.audioFsm.beginSpeaking(turnId);
+        }
       },
       onError: (msg) => this.d.win.send('notice', { level: 'error', message: `Voice (TTS): ${msg}` }),
       waitPlayback: () => this.waitPlayback(turnId, signal),
     });
+
     try {
-      this.setPhase('transcribing');
       const userText = await getUserText(signal);
       if (!userText) {
         if (opts.emptyVoiceNotice) {
@@ -198,12 +207,11 @@ export class Orchestrator {
         }
         if (this.active === turn) {
           this.active = null;
-          this.setPhase('idle');
+          this.d.audioFsm.finishToIdle();
         }
         return;
       }
-      // TurnState carries the CURRENT user message: the tool-intent guard reads only this text,
-      // so actions from past turns / assistant history / memory can never replay here.
+
       const state: TurnState = {
         id: turnId,
         signal,
@@ -216,9 +224,10 @@ export class Orchestrator {
         sendActions: 0,
       };
       this.d.win.send('transcript', { role: 'user', text: userText });
-      this.setPhase('thinking');
+      this.d.audioFsm.beginThinking();
 
-      const sys = buildSystemPrompt(buildMemoryContext(this.d.memory, userText, this.d.topK));
+      const selfBlock = this.d.awareness.formatPromptBlock();
+      const sys = buildSystemPrompt(buildMemoryContext(this.d.memory, userText, this.d.topK), selfBlock);
       const messages: ChatMessage[] = [{ role: 'system', content: sys }, ...this.history, { role: 'user', content: userText }];
       const deps: ToolDeps = {
         ...this.d.toolDeps,
@@ -228,21 +237,33 @@ export class Orchestrator {
             return this.d.gate.request(r, s);
           },
         },
+        askElevation: (req, s) => {
+          speech.say({ text: 'जी Sir, यह folder allowed scope से बाहर है, कृपया screen पर अनुमति दीजिए।', mood: 'calm' });
+          return this.d.gate.requestWithScope(
+            {
+              toolName: 'civic_firewall',
+              summary: req.reason,
+              reason: 'civic_firewall',
+              elevation: {
+                targetPath: req.targetPath,
+                operation: req.operation,
+                requestingAgent: req.requestingAgent,
+                scopes: req.scopes,
+              },
+            },
+            s,
+          );
+        },
       };
 
       const reply = await this.converse(messages, state, deps, speech);
-      // Persist TEXT ONLY for follow-up turns: executable tool_calls are deliberately never
-      // stored in history or memory, so they can never be replayed on later turns or reloads.
       this.history = [...this.history, { role: 'user' as const, content: userText }, { role: 'assistant' as const, content: reply }].slice(
         -MAX_HISTORY,
       );
       const cleanReply = reply.replace(/\[(happy|shy|thinking|calm|neutral|teasing)\]\s*/gi, '');
       this.lastAssistantReply = cleanReply;
-      this.d.win.send('transcript', {
-        role: 'assistant',
-        text: cleanReply,
-      });
-      this.d.extractor.enqueue({ user: userText, assistant: reply }); // async, never sees tool output
+      this.d.win.send('transcript', { role: 'assistant', text: cleanReply });
+      this.d.extractor.enqueue({ user: userText, assistant: reply });
       this.conversationActiveUntil = Date.now() + 30_000;
       await speech.finish();
     } catch (e) {
@@ -255,7 +276,7 @@ export class Orchestrator {
       if (this.active === turn) {
         this.active = null;
         this.d.win.send('avatar:mood', { mood: 'calm' });
-        this.setPhase('idle');
+        this.d.audioFsm.finishToIdle();
       }
     }
   }
@@ -282,18 +303,18 @@ export class Orchestrator {
       if (calls.length === 0) return spoken;
 
       messages.push({ role: 'assistant', content: text, toolCalls: calls, providerRaw: raw });
-      this.setPhase('acting');
+      this.d.win.send('state:change', { state: 'acting' });
       for (const call of calls) {
-        if (state.signal.aborted) return spoken; // stopped/errored turn: drop any pending tool queue
+        if (state.signal.aborted) return spoken;
         this.d.win.send('action:log', { text: `▶ ${call.name}(${JSON.stringify(call.args).slice(0, 70)})` });
         const out = await this.d.registry.execute(call, state, deps);
         this.d.win.send('action:log', { text: `${out.ok ? '✓' : '✗'} ${call.name}: ${out.message}`, ok: out.ok });
         messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: renderToolResult(out) });
       }
       if (state.signal.aborted) return spoken;
-      this.setPhase('thinking');
+      this.d.audioFsm.beginThinking();
     }
-    speech.say({ text: 'Sir, यह step थोड़ा complex हो गया, कृपया एक बार फिर बताइए।', mood: 'calm' }); // round cap guard
+    speech.say({ text: 'Sir, यह step थोड़ा complex हो गया, कृपया एक बार फिर बताइए।', mood: 'calm' });
     return spoken;
   }
 
@@ -308,11 +329,5 @@ export class Orchestrator {
       this.waiters.set(id, done);
       signal.addEventListener('abort', done, { once: true });
     });
-  }
-
-  private setPhase(s: AssistantState): void {
-    this.phase = s;
-    this.d.win.send('state:change', { state: s });
-    if (s === 'thinking' || s === 'acting') this.d.win.send('avatar:mood', { mood: 'thinking' });
   }
 }

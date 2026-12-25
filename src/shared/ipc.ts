@@ -1,5 +1,7 @@
 export type Mood = 'calm' | 'happy' | 'shy' | 'thinking';
 export type AssistantState = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'acting' | 'speaking';
+export type AudioPhase = 'IDLE' | 'LISTENING' | 'TRANSCRIBING' | 'THINKING' | 'SPEAKING' | 'BARGE_IN_STOPPING';
+export type ElevationScope = 'once' | 'session' | 'add_authorized_root';
 
 export function normalizeMood(raw?: string | null): Mood {
   const m = raw?.toLowerCase().trim();
@@ -13,8 +15,20 @@ export interface ConfirmRequest {
   id: string;
   toolName: string;
   summary: string; // built by trusted code, never by the LLM
-  reason: 'policy' | 'untrusted_context';
+  reason: 'policy' | 'untrusted_context' | 'civic_firewall';
   timeoutMs: number;
+  elevation?: {
+    targetPath: string;
+    operation: 'read' | 'write' | 'delete' | 'exec';
+    requestingAgent: string;
+    scopes: ElevationScope[];
+  };
+}
+
+export interface ConfirmResponse {
+  id: string;
+  approved: boolean;
+  scope?: ElevationScope;
 }
 
 /**
@@ -25,10 +39,12 @@ export interface ConfirmRequest {
 export type WireData = Uint8Array | string;
 
 export interface AudioChunk {
-  // one complete MP3 per sentence; empty data + last=true marks end of utterance
+  // one complete MP3/WAV per sentence; empty data + last=true marks end of utterance
   utteranceId: string;
+  epoch: number;
   seq: number;
   mood: Mood;
+  mime?: string;
   data: WireData;
   last: boolean;
 }
@@ -56,16 +72,67 @@ export interface SystemStats {
   uptimeMin: number;
 }
 
+export interface DagNodeSummary {
+  id: string;
+  title: string;
+  workerRole: string;
+  status: 'pending' | 'ready' | 'running' | 'waiting_approval' | 'done' | 'failed' | 'skipped';
+  attempt: number;
+  errorText?: string;
+}
+
+export interface DagSummary {
+  id: string;
+  title: string;
+  goal: string;
+  status: 'queued' | 'running' | 'paused' | 'waiting_approval' | 'completed' | 'failed' | 'cancelled';
+  createdAt: number;
+  updatedAt: number;
+  nodes: DagNodeSummary[];
+}
+
+export interface ProcessHealthSnapshot {
+  name: string;
+  pid: number | null;
+  status: 'healthy' | 'degraded' | 'restarting' | 'down' | 'disabled';
+  restartsLastHour: number;
+  lastError?: string;
+}
+
+export interface SelfStateSnapshot {
+  ts: number;
+  runtime: { uptimeSec: number; rssMb: number; cpuPct: number; platform: string };
+  processes: Record<string, ProcessHealthSnapshot>;
+  audio: { phase: AudioPhase; epoch: number; micPaused: boolean; wakeEngine: 'oww_local' | 'vad_cloud' | 'off' };
+  llm: {
+    activePrimary: string;
+    providers: Record<string, { healthy: boolean; cooldownRemainingSec: number }>;
+  };
+  tasks: {
+    activeDagCount: number;
+    runningNodes: { dagId: string; title: string; workerRole: string }[];
+    waitingApprovalCount: number;
+  };
+  sandbox: {
+    authorizedRoots: string[];
+    sessionGrants: string[];
+  };
+}
+
 export interface MainToRendererEvents {
   'state:change': { state: AssistantState };
-  'avatar:mood': { mood: Mood }; // state-driven mood (e.g. thinking); tag-driven moods ride on audio:chunk
+  'audio:phase': { phase: AudioPhase; epoch: number };
+  'avatar:mood': { mood: Mood };
   'mic:start': { turnId: string };
   'mic:stop': { turnId: string };
+  'mic:resume': { epoch: number };
   'audio:chunk': AudioChunk;
-  'audio:stop': { reason: 'barge_in' | 'cancel' };
+  'audio:stop': { reason: 'barge_in' | 'cancel'; epoch: number };
   'transcript': { role: 'user' | 'assistant'; text: string };
   'action:log': { text: string; ok?: boolean };
   'sys:stats': SystemStats;
+  'self:state': SelfStateSnapshot;
+  'dag:snapshot': { dags: DagSummary[] };
   'confirm:request': ConfirmRequest;
   'confirm:dismiss': { id: string };
   'overlay:mode': { clickThrough: boolean };
@@ -85,10 +152,11 @@ export interface RendererToMainEvents {
   'ui:quit': Record<string, never>;
   'ui:minimize': Record<string, never>;
   'ui:maximize': Record<string, never>;
-  'audio:level': { rms: number }; // playback amplitude telemetry
-  'audio:ended': { utteranceId: string }; // playback truly finished -> echo guard + state machine
-  'confirm:response': { id: string; approved: boolean };
-  'ui:interactive': { interactive: boolean }; // hover over clickable UI while overlay is click-through
+  'audio:level': { rms: number };
+  'audio:ended': { utteranceId: string; epoch: number };
+  'confirm:response': ConfirmResponse;
+  'dag:cancel': { dagId: string };
+  'ui:interactive': { interactive: boolean };
 }
 
 export interface MiraApi {

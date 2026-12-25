@@ -1,10 +1,11 @@
 import { globalShortcut } from 'electron';
 import { randomUUID } from 'node:crypto';
+import type { ConfirmRequest, ConfirmResponse, ElevationScope } from '../shared/ipc';
 import type { OverlayWindow } from './window';
 import type { ConfirmGateLike } from '../tools/registry';
 
 interface Pending {
-  finish(ok: boolean): void;
+  finish(res: { approved: boolean; scope?: ElevationScope }): void;
 }
 
 /** Approval comes ONLY from the on-screen card or Ctrl+Alt+Y/N, never from model output or voice. Default = deny. */
@@ -13,26 +14,26 @@ export class ConfirmGate implements ConfirmGateLike {
 
   constructor(private readonly win: OverlayWindow) {}
 
-  request(
-    r: { toolName: string; summary: string; reason: 'policy' | 'untrusted_context' },
+  requestWithScope(
+    r: Omit<ConfirmRequest, 'id' | 'timeoutMs'>,
     signal: AbortSignal,
-  ): Promise<boolean> {
+  ): Promise<{ approved: boolean; scope?: ElevationScope }> {
     const id = randomUUID();
-    const timeoutMs = 30_000;
-    return new Promise<boolean>((resolve) => {
-      const onAbort = (): void => finish(false);
-      const timer = setTimeout(() => finish(false), timeoutMs);
-      const finish = (ok: boolean): void => {
+    const timeoutMs = 45_000;
+    return new Promise((resolve) => {
+      const onAbort = (): void => finish({ approved: false });
+      const timer = setTimeout(() => finish({ approved: false }), timeoutMs);
+      const finish = (res: { approved: boolean; scope?: ElevationScope }): void => {
         if (!this.pending.delete(id)) return;
         clearTimeout(timer);
         signal.removeEventListener('abort', onAbort);
         this.win.send('confirm:dismiss', { id });
         this.refresh();
-        resolve(ok);
+        resolve(res);
       };
       this.pending.set(id, { finish });
       if (signal.aborted) {
-        finish(false);
+        finish({ approved: false });
         return;
       }
       signal.addEventListener('abort', onAbort, { once: true });
@@ -41,12 +42,24 @@ export class ConfirmGate implements ConfirmGateLike {
     });
   }
 
-  respond(id: string, approved: boolean): void {
-    this.pending.get(id)?.finish(approved); // unknown/expired ids are ignored
+  async request(
+    r: { toolName: string; summary: string; reason: 'policy' | 'untrusted_context' | 'civic_firewall' },
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const res = await this.requestWithScope(r, signal);
+    return res.approved;
+  }
+
+  respond(id: string, approved: boolean, scope?: ElevationScope): void {
+    this.pending.get(id)?.finish({ approved, scope });
+  }
+
+  respondMsg(msg: ConfirmResponse): void {
+    this.respond(msg.id, msg.approved, msg.scope);
   }
 
   denyAll(): void {
-    for (const p of [...this.pending.values()]) p.finish(false);
+    for (const p of [...this.pending.values()]) p.finish({ approved: false });
   }
 
   private latest(): string | undefined {
@@ -60,7 +73,7 @@ export class ConfirmGate implements ConfirmGateLike {
     if (this.pending.size > 0) {
       globalShortcut.register('Control+Alt+Y', () => {
         const id = this.latest();
-        if (id) this.respond(id, true);
+        if (id) this.respond(id, true, 'once');
       });
       globalShortcut.register('Control+Alt+N', () => {
         const id = this.latest();

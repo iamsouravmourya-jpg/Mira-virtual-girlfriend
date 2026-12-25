@@ -1,6 +1,8 @@
 import { clipboard, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import type { WinHostClient } from '../main/os/win-host-client';
+import { scrubEnv } from '../main/security/env-scrubber';
 
 const run = promisify(execFile);
 
@@ -9,6 +11,7 @@ export interface WindowInfo {
   process: string;
   title: string;
   active: boolean;
+  hwnd?: string;
 }
 
 const SITE_SHORTCUTS: Readonly<Record<string, string>> = {
@@ -38,7 +41,6 @@ export function validateWebUrl(raw: string): string {
   const shortcut = SITE_SHORTCUTS[input.toLowerCase()];
   if (shortcut) return shortcut;
 
-  // Reject explicit dangerous schemes before attempting hostname prefixing.
   if (/^[a-z][a-z0-9+.-]*:/i.test(input) && !/^https?:\/\//i.test(input)) {
     throw new Error('Only http:// and https:// websites are allowed.');
   }
@@ -75,7 +77,6 @@ export function isBlockedInternalHost(hostname: string): boolean {
   return false;
 }
 
-// Static PowerShell scripts (zero interpolated user input).
 const PS_LIST_WINDOWS = `
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type @"
@@ -124,6 +125,8 @@ if (-not $match) {
 `;
 
 export class DesktopController {
+  constructor(private readonly winHost?: WinHostClient) {}
+
   async openWebsite(rawUrlOrQuery: string): Promise<string> {
     const url = validateWebUrl(rawUrlOrQuery);
     await shell.openExternal(url);
@@ -131,6 +134,25 @@ export class DesktopController {
   }
 
   async listOpenWindows(): Promise<{ activeWindow: WindowInfo | null; windows: WindowInfo[]; note?: string }> {
+    if (this.winHost?.isConnected) {
+      try {
+        const res = await this.winHost.call('window.list', {}, 2500);
+        const windows: WindowInfo[] = res.windows.map((w) => ({
+          pid: w.pid,
+          process: w.processName,
+          title: w.title,
+          active: w.active,
+          hwnd: w.hwnd,
+        }));
+        return {
+          activeWindow: windows.find((w) => w.active) ?? null,
+          windows,
+        };
+      } catch {
+        /* fall back below */
+      }
+    }
+
     if (process.platform !== 'win32') {
       return {
         activeWindow: null,
@@ -141,7 +163,7 @@ export class DesktopController {
     const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', PS_LIST_WINDOWS],
-      { timeout: 10_000, windowsHide: true, maxBuffer: 1 << 20 },
+      { timeout: 10_000, windowsHide: true, maxBuffer: 1 << 20, env: scrubEnv(process.env) },
     );
     const trimmed = stdout.trim();
     if (!trimmed) return { activeWindow: null, windows: [] };
@@ -165,11 +187,28 @@ export class DesktopController {
   }
 
   async focusWindow(query: string): Promise<{ found: boolean; process?: string; title?: string }> {
+    const q = query.trim().slice(0, 100);
+    if (!q) throw new Error('Empty window query.');
+
+    if (this.winHost?.isConnected) {
+      try {
+        const res = await this.winHost.call('window.focus', { query: q }, 2500);
+        if (res.ok) {
+          return {
+            found: true,
+            process: res.window?.processName,
+            title: res.window?.title,
+          };
+        }
+        return { found: false };
+      } catch {
+        /* fall back below */
+      }
+    }
+
     if (process.platform !== 'win32') {
       throw new Error('Window focusing is available on Windows desktop.');
     }
-    const q = query.trim().slice(0, 100);
-    if (!q) throw new Error('Empty window query.');
     const { stdout } = await run(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-Command', PS_FOCUS_WINDOW],
@@ -177,7 +216,7 @@ export class DesktopController {
         timeout: 10_000,
         windowsHide: true,
         maxBuffer: 1 << 20,
-        env: { ...process.env, AMMU_WIN_QUERY: q },
+        env: scrubEnv({ ...process.env, AMMU_WIN_QUERY: q }),
       },
     );
     const trimmed = stdout.trim();
